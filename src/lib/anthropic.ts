@@ -18,19 +18,28 @@ export type CreateMessageParams = Omit<Anthropic.MessageCreateParamsNonStreaming
  * call becomes an ordinary, handled error the route can clean up after (release
  * a reserved allowance, log the outcome) instead of the function being killed.
  */
-export interface CreateMessageOptions { timeoutMs?: number; maxRetries?: number }
+export interface CreateMessageOptions {
+  timeoutMs?: number;    // per attempt
+  maxRetries?: number;
+  /** Overall deadline for the whole call: every attempt AND every retry wait (the SDK honours a
+   *  server "retry-after" of up to 60 s). When it passes, the call is cancelled and fails as a timeout. */
+  deadlineMs?: number;
+}
 
 export async function createMessage(params: CreateMessageParams, options: CreateMessageOptions = {}): Promise<Anthropic.Message> {
   // Lazy import + a client per call, exactly as the routes did before this helper existed.
   const { default: AnthropicSdk } = await import("@anthropic-ai/sdk");
   const client = new AnthropicSdk({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const signal = options.deadlineMs !== undefined ? AbortSignal.timeout(options.deadlineMs) : undefined;
   const requestOptions = {
     ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
     ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+    ...(signal ? { signal } : {}),
   };
   try {
     return await client.messages.create({ ...params, inference_geo: ANTHROPIC_INFERENCE_GEO }, requestOptions);
   } catch (err) {
+    if (signal?.aborted) throw new AiCallError("timeout");   // the overall deadline passed
     // Classified here with the SDK's own classes (instanceof survives minification;
     // class NAMES do not — the production build renamed the timeout error to "eT").
     throw new AiCallError(aiFailureKind(err, AnthropicSdk), (err as { status?: number })?.status);
@@ -61,14 +70,24 @@ export function aiFailureKind(err: unknown, sdk: SdkErrors): AiFailureKind {
   return "other";
 }
 
+/** Platform limit of the interactive AI routes (their `export const maxDuration`). */
+export const INTERACTIVE_ROUTE_LIMIT_MS = 300_000;
+/** Hard cap on one whole AI call — attempts, retries and retry waits together. Leaves 60 s of the
+ *  route's limit for building context, the Free-allowance reserve/settle/release and the response. */
+export const AI_CALL_DEADLINE_MS = 240_000;
+
 /**
  * Limits for the interactive AI features (Decision Lab, Thought Buddy, suggestions,
- * BA Intelligence). Their routes run with maxDuration = 300 s; two attempts of at
- * most 120 s each plus SDK backoff stay well inside it. Overridable per environment
- * (tests force a tiny timeout) — never above the platform limit.
+ * BA Intelligence). Each attempt is capped at 120 s, there is at most one retry, and the
+ * whole call — including any retry wait the provider asks for — is cancelled at 240 s,
+ * so it always ends as a handled error well before the 300 s platform limit.
+ * Overridable per environment for tests (tiny values) — never above these caps.
  */
 export function interactiveAiLimits(): Required<CreateMessageOptions> {
-  const fromEnv = Number(process.env.AI_REQUEST_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(fromEnv) && fromEnv > 0 ? Math.min(fromEnv, 120_000) : 120_000;
-  return { timeoutMs, maxRetries: 1 };
+  const cap = (v: string | undefined, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : max; };
+  return {
+    timeoutMs: cap(process.env.AI_REQUEST_TIMEOUT_MS, 120_000),
+    maxRetries: 1,
+    deadlineMs: cap(process.env.AI_REQUEST_DEADLINE_MS, AI_CALL_DEADLINE_MS),
+  };
 }

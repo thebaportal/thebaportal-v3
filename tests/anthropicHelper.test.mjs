@@ -48,7 +48,8 @@ test("the helper pins every request to US inference and callers cannot override 
   assert.match(src, /messages\.create\(\{\s*\.\.\.params,\s*inference_geo:\s*ANTHROPIC_INFERENCE_GEO\s*\}(,\s*requestOptions)?\)/);
   const optionsBlock = src.slice(src.indexOf("const requestOptions"), src.lastIndexOf("client.messages.create"));
   const keys = [...new Set([...optionsBlock.matchAll(/\b(\w+):/g)].map(m => m[1]))].sort();
-  assert.deepEqual(keys, ["maxRetries", "timeout"], "request options hold only timeout and maxRetries");
+  assert.deepEqual(keys, ["maxRetries", "timeout"], "request options hold only timeout, maxRetries and the deadline signal");
+  assert.ok(optionsBlock.includes("...(signal ? { signal } : {})"), "the overall deadline signal is passed with the request");
   assert.match(src, /Omit<Anthropic\.MessageCreateParamsNonStreaming,\s*"inference_geo"/);
   assert.equal((src.match(/messages\.create\(/g) || []).length, 1, "exactly one Messages API call, in createMessage()");
 });
