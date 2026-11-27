@@ -28,7 +28,37 @@ export async function createMessage(params: CreateMessageParams, options: Create
     ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
     ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
   };
-  return client.messages.create({ ...params, inference_geo: ANTHROPIC_INFERENCE_GEO }, requestOptions);
+  try {
+    return await client.messages.create({ ...params, inference_geo: ANTHROPIC_INFERENCE_GEO }, requestOptions);
+  } catch (err) {
+    // Classified here with the SDK's own classes (instanceof survives minification;
+    // class NAMES do not — the production build renamed the timeout error to "eT").
+    throw new AiCallError(aiFailureKind(err, AnthropicSdk), (err as { status?: number })?.status);
+  }
+}
+
+export type AiFailureKind = "timeout" | "busy" | "unavailable" | "other";
+
+/** A failed AI call, reduced to what callers need: the kind and HTTP status. Never the provider's message. */
+export class AiCallError extends Error {
+  readonly kind: AiFailureKind;
+  readonly status?: number;
+  constructor(kind: AiFailureKind, status?: number) {
+    super(`ai_${kind}`);
+    this.name = "AiCallError";
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+type SdkErrors = { APIError: new (...a: never[]) => unknown; APIConnectionError: new (...a: never[]) => unknown; APIConnectionTimeoutError: new (...a: never[]) => unknown; RateLimitError: new (...a: never[]) => unknown };
+export function aiFailureKind(err: unknown, sdk: SdkErrors): AiFailureKind {
+  const status = (err as { status?: number })?.status;
+  if (err instanceof sdk.APIConnectionTimeoutError) return "timeout";
+  if (err instanceof sdk.RateLimitError || status === 429 || status === 529) return "busy";
+  if (err instanceof sdk.APIConnectionError) return "unavailable";
+  if (err instanceof sdk.APIError && typeof status === "number" && status >= 500) return "unavailable";
+  return "other";
 }
 
 /**

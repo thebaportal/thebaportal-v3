@@ -7,6 +7,8 @@ import { escapeHtml, inlineHtml, parseMarkdown } from "../src/lib/safeMarkdown.t
 import { describeFailure } from "../src/lib/decisionLabFailure.ts";
 import { classifyAiError, aiErrorClass } from "../src/lib/aiErrors.ts";
 import { opsFields, hashUser } from "../src/lib/opsLog.ts";
+import { AiCallError, aiFailureKind } from "../src/lib/anthropic.ts";
+import Anthropic from "@anthropic-ai/sdk";
 
 const htmlOf = blocks => blocks.map(b => b.html ?? (b.headers ? [...b.headers, ...b.rows.flat()].join(" ") : b.text ?? "")).join("\n");
 
@@ -56,17 +58,33 @@ test("failure messages are specific and honest about the Free allowance (QA-03)"
   assert.notEqual(describeFailure({ status: 500, data: null, isPro: false }), "Analysis failed.");
 });
 
-test("AI errors are classified by class and status only", () => {
-  class APIConnectionTimeoutError extends Error {}
-  class RateLimitError extends Error { status = 429; }
-  class InternalServerError extends Error { status = 529; }
-  class APIConnectionError extends Error {}
-  assert.deepEqual(classifyAiError(new APIConnectionTimeoutError("x")), { code: "ai_timeout", status: 504 });
-  assert.deepEqual(classifyAiError(new RateLimitError("x")), { code: "ai_busy", status: 503 });
-  assert.deepEqual(classifyAiError(new InternalServerError("x")), { code: "ai_busy", status: 503 });
-  assert.deepEqual(classifyAiError(new APIConnectionError("x")), { code: "ai_unavailable", status: 503 });
+test("real SDK errors are classified with instanceof (survives minified class names in production)", () => {
+  const timeout = new Anthropic.APIConnectionTimeoutError({ message: "Request timed out." });
+  const conn = new Anthropic.APIConnectionError({ message: "fetch failed" });
+  const rate = Anthropic.APIError.generate(429, { type: "error", error: { type: "rate_limit_error" } }, "rate", new Headers());
+  const overloaded = Anthropic.APIError.generate(529, { type: "error", error: { type: "overloaded_error" } }, "overloaded", new Headers());
+  const server = Anthropic.APIError.generate(500, { type: "error", error: { type: "api_error" } }, "boom", new Headers());
+  const bad = Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error" } }, "bad", new Headers());
+  assert.equal(aiFailureKind(timeout, Anthropic), "timeout");
+  assert.equal(aiFailureKind(conn, Anthropic), "unavailable");
+  assert.equal(aiFailureKind(rate, Anthropic), "busy");
+  assert.equal(aiFailureKind(overloaded, Anthropic), "busy");
+  assert.equal(aiFailureKind(server, Anthropic), "unavailable");
+  assert.equal(aiFailureKind(bad, Anthropic), "other");
+  // a minified build renames classes; the kind does not depend on the name
+  Object.defineProperty(timeout, "name", { value: "eT" });
+  assert.equal(aiFailureKind(timeout, Anthropic), "timeout");
+});
+
+test("AI failures map to HTTP outcomes by kind; logs never carry the provider message", () => {
+  assert.deepEqual(classifyAiError(new AiCallError("timeout")), { code: "ai_timeout", status: 504 });
+  assert.deepEqual(classifyAiError(new AiCallError("busy", 529)), { code: "ai_busy", status: 503 });
+  assert.deepEqual(classifyAiError(new AiCallError("unavailable")), { code: "ai_unavailable", status: 503 });
+  assert.deepEqual(classifyAiError(new AiCallError("other", 400)), { code: "internal", status: 500 });
   assert.deepEqual(classifyAiError(new Error("model returned no text")), { code: "internal", status: 500 });
-  assert.equal(aiErrorClass(new RateLimitError("secret prompt text")), "RateLimitError:429", "class name and status only; the message is never included");
+  assert.equal(aiErrorClass(new AiCallError("busy", 429)), "ai_busy:429");
+  assert.equal(aiErrorClass(new Error("secret prompt text")), "error", "the message is never included");
+  assert.equal(new AiCallError("timeout").message, "ai_timeout");
 });
 
 test("ops logs keep only allowlisted short fields; users are hashed (monitoring hygiene)", () => {
