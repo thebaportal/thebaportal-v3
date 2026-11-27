@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import Stripe from "stripe";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
 
   const check = checkCheckoutSession(session, user.id);
   if (!check.ok) {
-    console.warn("[verify-session] refused:", check.reason, "user:", user.id);
+    opsLog("warn", "stripe.verify_session", { route: "stripe/verify-session", outcome: "refused", reason: check.reason, user: hashUser(user.id) });
     if (check.reason === "not_owned") return NextResponse.json({ error: "session_not_owned" }, { status: 403 });
     if (check.reason === "not_complete") return NextResponse.json({ error: "session_not_complete" }, { status: 400 });
     return NextResponse.json({ error: "session_not_paid" }, { status: 400 });
@@ -44,10 +45,10 @@ export async function POST(request: Request) {
 
   const { error } = await admin.from("profiles").update(subscriptionProfileUpdate(check.subscription)).eq("id", user.id);
   if (error) {
-    console.error("[verify-session] profile update failed:", error.message);
+    opsLog("error", "stripe.verify_session", { route: "stripe/verify-session", outcome: "update_failed", error: error.code ?? "db_error", user: hashUser(user.id) });
     return NextResponse.json({ error: "update_failed" }, { status: 500 });
   }
 
-  console.log("[verify-session] pro activated for user:", user.id);
+  opsLog("info", "stripe.verify_session", { route: "stripe/verify-session", outcome: "pro_activated", user: hashUser(user.id) });
   return NextResponse.json({ success: true });
 }

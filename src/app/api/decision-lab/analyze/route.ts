@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, interactiveAiLimits } from "@/lib/anthropic";
+import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
+import { opsLog, hashUser, type OpsFields } from "@/lib/opsLog";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { getApprovedArtifacts } from "@/lib/projects/context";
@@ -952,13 +954,24 @@ Then list exactly what is missing and why each item is necessary before a direct
 ${WRITING_RULES}`,
 };
 
-export const maxDuration = 60;
+// Function limit with headroom: the AI call itself is bounded by interactiveAiLimits()
+// (2 × 120 s worst case), so a slow model ends as a handled error — the reserved Free
+// allowance is released and the outcome logged — never as a platform kill.
+export const maxDuration = 300;
+
+const FAILURE_MESSAGE: Record<string, string> = {
+  ai_timeout: "The analysis took too long and was stopped.",
+  ai_busy: "The AI service is busy right now.",
+  ai_unavailable: "The AI service could not be reached.",
+  internal: "The analysis could not be completed.",
+};
 
 export async function POST(request: Request) {
+  const started = Date.now();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "not_authenticated" }, { status: 401 });
-  if (isRateLimited(`ai:${user.id}`)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  if (isRateLimited(`ai:${user.id}`)) return NextResponse.json({ error: "rate_limited", message: "Too many requests in a short time. Wait a moment and try again." }, { status: 429 });
 
   const body = await request.json().catch(() => null);
   const { situation, mode, project_id } = body ?? {};
@@ -977,19 +990,25 @@ export async function POST(request: Request) {
   const fingerprint = createHash("sha256").update(`${mode}\n${project_id ?? ""}\n${situation.trim()}`).digest("hex");
   const db = adminClient();
   let quota: Quota | null = null;
+  let plan = "free";
+  const log = (level: "info" | "warn" | "error", outcome: string, extra: OpsFields = {}) =>
+    opsLog(level, "decision_lab.analysis", { route: "decision-lab/analyze", outcome, mode, plan, request: requestId.slice(0, 8), user: hashUser(user.id), ms: Date.now() - started, ...extra });
 
   try {
     const { pro } = await getEntitlements(db, user.id);
+    plan = pro ? "pro" : "free";
     if (!pro) {
       const { data: r, error } = await db.rpc("decision_lab_reserve", { p_user_id: user.id, p_request_id: requestId, p_fingerprint: fingerprint, p_limit: FREE_DECISION_LAB_ANALYSES });
       if (error) throw new Error(`reserve failed: ${error.message}`);
       if (r.outcome === "replay") {
         const { data: q } = await db.rpc("decision_lab_quota", { p_user_id: user.id, p_limit: FREE_DECISION_LAB_ANALYSES });
+        log("info", "replayed");
         return NextResponse.json({ result: r.result, source_artifact_ids: r.source_artifact_ids ?? [], replayed: true, quota: q });
       }
-      if (r.outcome === "in_progress") return NextResponse.json({ error: "analysis_in_progress", message: "This analysis is already running. It will appear shortly." }, { status: 409 });
-      if (r.outcome === "conflict") return NextResponse.json({ error: "request_conflict", message: "Please start the analysis again." }, { status: 409 });
+      if (r.outcome === "in_progress") { log("info", "in_progress"); return NextResponse.json({ error: "analysis_in_progress", message: "This analysis is already running. It will appear shortly." }, { status: 409 }); }
+      if (r.outcome === "conflict") { log("warn", "request_conflict"); return NextResponse.json({ error: "request_conflict", message: "Please start the analysis again." }, { status: 409 }); }
       if (r.outcome === "quota_exceeded") {
+        log("info", "quota_exceeded");
         return upgradeRequired("decision_lab_analyses",
           `You've used your ${r.limit} free Decision Lab analyses this month. Upgrade to Pro for unlimited analyses, or wait until your allowance resets.`,
           { used: r.used, limit: r.limit, resets_at: r.resets_at });
@@ -997,16 +1016,17 @@ export async function POST(request: Request) {
       quota = { used: r.used, limit: r.limit, resets_at: r.resets_at };
     }
   } catch (error) {
-    console.error("[decision-lab] entitlement/quota error:", error);
-    return NextResponse.json({ error: "Analysis failed. Please try again." }, { status: 500 });
+    log("error", "quota_error", { error: error instanceof Error ? error.name : "Error" });
+    return NextResponse.json({ error: "internal", message: "The analysis could not be started. Your free allowance was not used.", allowance: "not_used" }, { status: 500 });
   }
 
   const release = async () => {
     if (!quota) return;
     const { error } = await db.rpc("decision_lab_release", { p_user_id: user.id, p_request_id: requestId });
-    if (error) console.error("[decision-lab] release failed (reservation will expire):", error.message);
+    if (error) opsLog("error", "decision_lab.release_failed", { route: "decision-lab/analyze", request: requestId.slice(0, 8), user: hashUser(user.id) });
   };
 
+  let promptChars = 0;
   try {
     const now = new Date();
     const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -1017,33 +1037,40 @@ export async function POST(request: Request) {
       ? await buildProjectContext(project_id, user.id)
       : { text: "", sourceIds: [] as string[] };
     const userContent = projectContext ? `${projectContext}${situation.trim()}` : situation.trim();
-
+    promptChars = systemPrompt.length + userContent.length;
+    log("info", "started", { prompt_chars: promptChars, allowance: quota ? "reserved" : undefined });
 
     const response = await createMessage({
       model: "claude-sonnet-4-6",
       max_tokens: 8000,
       system: systemPrompt,
       messages: [{ role: "user", content: userContent }],
-    });
+    }, interactiveAiLimits());
 
     if (response.content[0]?.type !== "text") throw new Error("model returned no text");
     const text = response.content[0].text;
 
-    if (quota) {
-      if (isGateMessage(text)) {
-        // Not a full analysis (the model asked for more options): the slot is released, not consumed.
-        await release();
-        quota = { ...quota, used: quota.used - 1 };
-      } else {
-        const { error } = await db.rpc("decision_lab_settle", { p_user_id: user.id, p_request_id: requestId, p_result: text, p_source_artifact_ids: sourceIds });
-        if (error) console.error("[decision-lab] settle failed (reservation will expire):", error.message);
-      }
+    if (isGateMessage(text)) {
+      // Not a full analysis (the model asked for more options): the slot is released, not consumed.
+      if (quota) { await release(); quota = { ...quota, used: quota.used - 1 }; }
+      log("info", "gate", { prompt_chars: promptChars, output_chars: text.length, allowance: quota ? "not_used" : undefined });
+      return NextResponse.json({ result: text, gate: true, source_artifact_ids: sourceIds, ...(quota ? { quota } : {}) });
     }
+    if (quota) {
+      const { error } = await db.rpc("decision_lab_settle", { p_user_id: user.id, p_request_id: requestId, p_result: text, p_source_artifact_ids: sourceIds });
+      if (error) opsLog("error", "decision_lab.settle_failed", { route: "decision-lab/analyze", request: requestId.slice(0, 8), user: hashUser(user.id) });
+    }
+    log("info", "completed", { prompt_chars: promptChars, output_chars: text.length, allowance: quota ? "used" : undefined });
     return NextResponse.json({ result: text, source_artifact_ids: sourceIds, ...(quota ? { quota } : {}) });
 
   } catch (error) {
-    console.error("[decision-lab] error:", error);
-    await release();   // a failed or aborted analysis never uses the Free allowance
-    return NextResponse.json({ error: "Analysis failed. Please try again." }, { status: 500 });
+    await release();   // a failed or timed-out analysis never uses the Free allowance
+    const { code, status } = classifyAiError(error);
+    log("error", code, { prompt_chars: promptChars, error: aiErrorClass(error), status, allowance: quota ? "not_used" : undefined });
+    return NextResponse.json({
+      error: code,
+      message: `${FAILURE_MESSAGE[code]}${quota ? " Your free allowance was not used." : ""} Please try again.`,
+      ...(quota ? { allowance: "not_used" } : {}),
+    }, { status });
   }
 }

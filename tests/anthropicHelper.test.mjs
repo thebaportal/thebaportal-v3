@@ -44,7 +44,11 @@ test("the helper pins every request to US inference and callers cannot override 
   const src = read(HELPER);
   assert.match(src, /export const ANTHROPIC_INFERENCE_GEO = "us";/);
   // geo is applied AFTER the caller's params, so a caller-supplied value can never win
-  assert.match(src, /messages\.create\(\{\s*\.\.\.params,\s*inference_geo:\s*ANTHROPIC_INFERENCE_GEO\s*\}\)/);
+  // An optional second argument carries request options only (timeout, retries), never body fields.
+  assert.match(src, /messages\.create\(\{\s*\.\.\.params,\s*inference_geo:\s*ANTHROPIC_INFERENCE_GEO\s*\}(,\s*requestOptions)?\)/);
+  const optionsBlock = src.slice(src.indexOf("const requestOptions"), src.indexOf("return client.messages.create"));
+  const keys = [...new Set([...optionsBlock.matchAll(/\b(\w+):/g)].map(m => m[1]))].sort();
+  assert.deepEqual(keys, ["maxRetries", "timeout"], "request options hold only timeout and maxRetries");
   assert.match(src, /Omit<Anthropic\.MessageCreateParamsNonStreaming,\s*"inference_geo"/);
   assert.equal((src.match(/messages\.create\(/g) || []).length, 1, "exactly one Messages API call, in createMessage()");
 });

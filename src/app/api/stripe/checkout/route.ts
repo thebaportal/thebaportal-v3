@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import Stripe from "stripe";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
         if ((existing as Stripe.DeletedCustomer).deleted) customerId = null;
       } catch (err) {
         if ((err as { code?: string }).code !== "resource_missing") throw err;
-        console.warn("[checkout] stored Stripe customer not valid for this Stripe account/mode; creating a new one:", customerId);
+        opsLog("warn", "stripe.checkout", { route: "stripe/checkout", outcome: "stored_customer_invalid", user: hashUser(user.id) });
         customerId = null;
       }
     }
@@ -77,7 +78,7 @@ export async function POST(request: Request) {
         .eq("id", user.id);
 
       if (updateError) {
-        console.error("[checkout] failed to save stripe_customer_id:", updateError.message, "| code:", updateError.code, "| details:", updateError.details, "| hint:", updateError.hint);
+        opsLog("error", "stripe.checkout", { route: "stripe/checkout", outcome: "customer_save_failed", error: updateError.code ?? "db_error", user: hashUser(user.id) });
       }
     }
 
@@ -100,7 +101,7 @@ export async function POST(request: Request) {
 
   } catch (error: unknown) {
     const err = error as Error & { type?: string; code?: string };
-    console.error("[checkout] failed:", err.message, "| type:", err.type, "| code:", err.code);
+    opsLog("error", "stripe.checkout", { route: "stripe/checkout", outcome: "checkout_failed", error: err.code ?? err.type ?? err.name ?? "Error" });
     return NextResponse.json({
       error: "checkout_failed",
       message: err.message,

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, interactiveAiLimits } from "@/lib/anthropic";
+import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
@@ -32,7 +34,9 @@ Return valid JSON only. No markdown fences, no explanation outside the JSON:
   ]
 }`;
 
-export const maxDuration = 30;
+// Bounded by interactiveAiLimits(), so a slow model is a handled error, never a platform kill.
+export const maxDuration = 300;
+const FAILURE: Record<string, string> = { ai_timeout: "It took too long and was stopped.", ai_busy: "The AI service is busy right now.", ai_unavailable: "The AI service could not be reached.", internal: "Something went wrong." };
 
 export async function POST(request: Request) {
   const supabase = createClient();
@@ -62,7 +66,7 @@ export async function POST(request: Request) {
       max_tokens: 1000,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: situation.trim() }],
-    });
+    }, interactiveAiLimits());
 
     const raw = response.content[0].type === "text" ? response.content[0].text.trim() : "";
 
@@ -80,7 +84,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ alternatives });
 
   } catch (error) {
-    console.error("[suggest-alternatives] error:", error);
-    return NextResponse.json({ error: "Could not generate suggestions. Please try again." }, { status: 500 });
+    const { code, status } = classifyAiError(error);
+    opsLog("error", "decision_lab.suggestions", { route: "decision-lab/suggest-alternatives", outcome: code, error: aiErrorClass(error), status, user: hashUser(user.id) });
+    return NextResponse.json({ error: code, message: `${FAILURE[code]} Please try again.` }, { status });
   }
 }

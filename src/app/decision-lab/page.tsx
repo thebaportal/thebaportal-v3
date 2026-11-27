@@ -19,5 +19,6 @@ export default async function DecisionLabPage({ searchParams }: { searchParams: 
   // The URL project param is only a selection hint — DecisionLabClient validates it
   // against the caller's own already-ownership-scoped /api/projects list before
   // trusting it, so an invalid or another user's id simply never gets selected.
-  return <DecisionLabClient user={{ email: user.email ?? "" }} initialProjectId={searchParams.project ?? null} isPro={pro} initialQuota={quota} />;
+  const { data: profile } = await db.from("profiles").select("full_name, subscription_tier").eq("id", user.id).maybeSingle();
+  return <DecisionLabClient user={{ email: user.email ?? "" }} initialProjectId={searchParams.project ?? null} isPro={pro} initialQuota={quota} profile={profile ?? null} />;
 }

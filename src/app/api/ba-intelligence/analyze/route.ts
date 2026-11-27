@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, interactiveAiLimits } from "@/lib/anthropic";
+import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
@@ -74,7 +76,9 @@ const TOOL = {
   },
 };
 
-export const maxDuration = 60;
+// Bounded by interactiveAiLimits(), so a slow model is a handled error, never a platform kill.
+export const maxDuration = 300;
+const FAILURE: Record<string, string> = { ai_timeout: "It took too long and was stopped.", ai_busy: "The AI service is busy right now.", ai_unavailable: "The AI service could not be reached.", internal: "Something went wrong." };
 
 export async function POST(request: Request) {
   const supabase = createClient();
@@ -126,7 +130,7 @@ export async function POST(request: Request) {
       tools: [TOOL],
       tool_choice: { type: "tool", name: "submit_findings" },
       messages: [{ role: "user", content: trimmedInput }],
-    });
+    }, interactiveAiLimits());
 
     const toolUseBlock = response.content.find(
       (block): block is typeof block & { type: "tool_use"; input: unknown } => block.type === "tool_use"
@@ -139,8 +143,9 @@ export async function POST(request: Request) {
     const input = toolUseBlock.input as { findings?: unknown };
     rawFindings = Array.isArray(input.findings) ? (input.findings as RawFinding[]) : [];
   } catch (error) {
-    console.error("[ba-intelligence/analyze] AI call failed:", error);
-    return NextResponse.json({ error: "Analysis failed. Please try again." }, { status: 500 });
+    const { code, status } = classifyAiError(error);
+    opsLog("error", "ba_intelligence.analysis", { route: "ba-intelligence/analyze", outcome: code, error: aiErrorClass(error), status, user: hashUser(user.id) });
+    return NextResponse.json({ error: `${FAILURE[code]} Please try again.` }, { status });
   }
 
   // Server-side validation and integrity checks — never trust the model's

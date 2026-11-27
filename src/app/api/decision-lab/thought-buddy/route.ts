@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, interactiveAiLimits } from "@/lib/anthropic";
+import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
@@ -47,7 +49,9 @@ Warm, direct, analytically precise. You are a thinking partner, not a chatbot. Y
 
 Keep responses focused. Do not pad with unnecessary structure or recap the full situation. Answer what was asked.`;
 
-export const maxDuration = 60;
+// Bounded by interactiveAiLimits(), so a slow model is a handled error, never a platform kill.
+export const maxDuration = 300;
+const FAILURE: Record<string, string> = { ai_timeout: "It took too long and was stopped.", ai_busy: "The AI service is busy right now.", ai_unavailable: "The AI service could not be reached.", internal: "Something went wrong." };
 
 export async function POST(request: Request) {
   const supabase = createClient();
@@ -82,12 +86,13 @@ export async function POST(request: Request) {
       max_tokens: 1500,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: userMessage }],
-    });
+    }, interactiveAiLimits());
 
     const result = message.content[0].type === "text" ? message.content[0].text : "";
     return NextResponse.json({ result });
   } catch (err) {
-    console.error("Thought Buddy error:", err);
-    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+    const { code, status } = classifyAiError(err);
+    opsLog("error", "thought_buddy.answer", { route: "decision-lab/thought-buddy", outcome: code, error: aiErrorClass(err), status, user: hashUser(user.id) });
+    return NextResponse.json({ error: code, message: `${FAILURE[code]} Please try again.` }, { status });
   }
 }

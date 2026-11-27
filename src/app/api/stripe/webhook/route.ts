@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { opsLog, hashUser } from "@/lib/opsLog";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { checkoutSessionOwner, paymentFailedMayMarkPastDue, subscriptionProfileUpdate } from "@/lib/stripeSubscription";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
       process.env.STRIPE_WEBHOOK_SECRET!
     );
   } catch (err) {
-    console.error("Webhook signature error:", err);
+    opsLog("error", "stripe.webhook", { route: "stripe/webhook", outcome: "bad_signature", error: err instanceof Error ? err.name : "Error" });
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
@@ -49,13 +50,13 @@ export async function POST(request: Request) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
         const userId = checkoutSessionOwner(session);
-        console.log("[webhook] checkout.session.completed — userId:", userId, "status:", session.status, "payment:", session.payment_status);
-        if (!userId) { console.warn("[webhook] checkout.session.completed — no consistent user reference; metadata:", session.metadata); break; }
+        opsLog("info", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "received", user: hashUser(userId), status: session.payment_status });
+        if (!userId) { opsLog("warn", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "no_user_reference" }); break; }
         if (session.mode !== "subscription" || session.payment_status !== "paid" || !session.subscription) break;
         const subId = typeof session.subscription === "string" ? session.subscription : session.subscription.id;
         const sub = await stripe.subscriptions.retrieve(subId);   // a failure throws → 500 → Stripe retries
         await updateProfile(userId, subscriptionProfileUpdate(sub));
-        console.log("[webhook] pro granted for user:", userId);
+        opsLog("info", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "pro_granted", user: hashUser(userId) });
         break;
       }
 
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
       case "customer.subscription.updated": {
         const subscription = event.data.object as Stripe.Subscription;
         const userId = subscription.metadata?.supabase_user_id;
-        if (!userId) { console.warn("[webhook]", event.type, "— no supabase_user_id on subscription", subscription.id); break; }
+        if (!userId) { opsLog("warn", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "no_user_reference" }); break; }
         await updateProfile(userId, subscriptionProfileUpdate(subscription));
         break;
       }
@@ -72,7 +73,7 @@ export async function POST(request: Request) {
         // Fires at actual period end — safe to revoke access now
         const subscription = event.data.object as Stripe.Subscription;
         const userId = subscription.metadata?.supabase_user_id;
-        if (!userId) { console.warn("[webhook] subscription.deleted — no supabase_user_id on subscription", subscription.id); break; }
+        if (!userId) { opsLog("warn", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "no_user_reference" }); break; }
         await updateProfile(userId, {
           subscription_tier: "free",
           subscription_status: "canceled",
@@ -93,14 +94,14 @@ export async function POST(request: Request) {
         if (!subId) break;
         const sub = await stripe.subscriptions.retrieve(typeof subId === "string" ? subId : subId.id);
         const userId = sub.metadata?.supabase_user_id;
-        if (!userId) { console.warn("[webhook] invoice.payment_failed — no supabase_user_id on subscription", sub.id); break; }
-        if (!paymentFailedMayMarkPastDue(sub)) { console.log("[webhook] invoice.payment_failed — subscription", sub.id, "already ended (" + sub.status + "); state left unchanged"); break; }
+        if (!userId) { opsLog("warn", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "no_user_reference" }); break; }
+        if (!paymentFailedMayMarkPastDue(sub)) { opsLog("info", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "ended_subscription_unchanged", status: sub.status }); break; }
         await updateProfile(userId, { subscription_status: "past_due", updated_at: new Date().toISOString() });
         break;
       }
     }
   } catch (err) {
-    console.error("[webhook]", event.type, event.id, "failed — not acknowledged, Stripe will retry:", err instanceof Error ? err.message : err);
+    opsLog("error", "stripe.webhook", { route: "stripe/webhook", event_type: event.type, outcome: "processing_failed", request: event.id.slice(-12), error: err instanceof Error ? err.name : "Error" }); // not acknowledged → Stripe retries
     return NextResponse.json({ error: "processing_failed" }, { status: 500 });
   }
 

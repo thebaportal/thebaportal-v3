@@ -6,6 +6,8 @@ import ProjectNavBar from "@/components/ProjectNavBar";
 import { ArtifactViewer } from "@/app/projects/[id]/ProjectWorkspaceClient";
 import { mutateArtifact, CLIENT_OUTDATED_MESSAGE } from "@/lib/projects/artifactLifecycle";
 import { isOneOptionGate, isZeroOptionGate, isGateMessage } from "@/lib/decisionLabGate";
+import { parseMarkdown } from "@/lib/safeMarkdown";
+import { describeFailure } from "@/lib/decisionLabFailure";
 
 type SavedOutput = Parameters<typeof ArtifactViewer>[0]["artifact"];
 
@@ -39,6 +41,8 @@ interface Props {
   /** Display only — the server enforces every Pro gate itself. */
   isPro: boolean;
   initialQuota: Quota | null;
+  /** Sidebar display (name, plan). Display only. */
+  profile: { full_name: string | null; subscription_tier: string | null } | null;
 }
 
 /** Free allowance of full analyses this UTC month (from the server). */
@@ -135,73 +139,48 @@ function timeAgo(ts: number): string {
 
 // ── Markdown renderer ─────────────────────────────────────────────────────────
 
+// Every HTML string below comes from parseMarkdown (src/lib/safeMarkdown.ts), which
+// escapes the text first — model output can never inject markup or script.
 function renderMarkdown(text: string): React.ReactNode[] {
-  const lines = text.split("\n");
-  const nodes: React.ReactNode[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.startsWith("# ")) {
-      nodes.push(<h2 key={i} style={{ fontSize: 20, fontWeight: 800, color: "var(--lc-text-1)", letterSpacing: "-0.02em", margin: "0 0 20px", fontFamily: "var(--font-display)" }}>{line.slice(2)}</h2>);
-    } else if (line.startsWith("## ")) {
-      nodes.push(<h3 key={i} style={{ fontSize: 14, fontWeight: 700, color: "#34407d", letterSpacing: "0.02em", textTransform: "uppercase" as const, margin: "28px 0 10px", paddingBottom: 6, borderBottom: "1px solid rgba(52,64,125,0.15)", fontFamily: "var(--font-mono)" }}>{line.slice(3)}</h3>);
-    } else if (line.startsWith("### ")) {
-      nodes.push(<h4 key={i} style={{ fontSize: 14, fontWeight: 700, color: "var(--lc-text-1)", margin: "18px 0 6px" }}>{line.slice(4)}</h4>);
-    } else if (line.startsWith("**") && line.endsWith("**") && line.length > 4 && !line.slice(2, -2).includes("**")) {
-      nodes.push(<div key={i} style={{ fontWeight: 700, color: "var(--lc-text-1)", fontSize: 13.5, margin: "8px 0 4px" }}>{line.replace(/\*\*/g, "")}</div>);
-    } else if (line.startsWith("- ") || line.startsWith("* ")) {
-      nodes.push(
-        <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 6 }}>
-          <div style={{ width: 5, height: 5, borderRadius: "50%", background: "#34407d", flexShrink: 0, marginTop: 8 }} />
-          <span style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: line.slice(2).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") }} />
-        </div>
-      );
-    } else if (/^\d+\.\s/.test(line)) {
-      const num = line.match(/^(\d+)\./)?.[1];
-      const content = line.replace(/^\d+\.\s/, "");
-      nodes.push(
-        <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 8 }}>
-          <div style={{ width: 22, height: 22, borderRadius: "50%", background: "rgba(52,64,125,0.1)", border: "1px solid rgba(52,64,125,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, color: "#34407d", flexShrink: 0, marginTop: 1 }}>{num}</div>
-          <span style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: content.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") }} />
-        </div>
-      );
-    } else if (line.startsWith("|")) {
-      const tableLines: string[] = [];
-      while (i < lines.length && lines[i].startsWith("|")) {
-        if (!lines[i].includes("---")) tableLines.push(lines[i]);
-        i++;
-      }
-      if (tableLines.length > 0) {
-        const headers = tableLines[0].split("|").filter(c => c.trim()).map(c => c.trim());
-        const rows = tableLines.slice(1).map(r => r.split("|").filter(c => c.trim()).map(c => c.trim()));
-        nodes.push(
-          <div key={i} style={{ overflowX: "auto", margin: "12px 0 20px" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr>{headers.map((h, hi) => <th key={hi} style={{ padding: "10px 14px", textAlign: "left", fontWeight: 700, color: "var(--lc-text-3)", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase" as const, borderBottom: "2px solid var(--lc-border)", whiteSpace: "nowrap", background: "var(--lc-bg)" }}>{h}</th>)}</tr>
-              </thead>
-              <tbody>
-                {rows.map((row, ri) => (
-                  <tr key={ri} style={{ background: ri % 2 === 0 ? "var(--lc-surface)" : "var(--lc-bg)" }}>
-                    {row.map((cell, ci) => <td key={ci} style={{ padding: "10px 14px", color: "var(--lc-text-2)", borderBottom: "1px solid var(--lc-border)", lineHeight: 1.5, verticalAlign: "top" }} dangerouslySetInnerHTML={{ __html: cell.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") }} />)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-        continue;
-      }
-    } else if (line.trim() === "---") {
-      nodes.push(<hr key={i} style={{ border: "none", borderTop: "1px solid var(--lc-border)", margin: "20px 0" }} />);
-    } else if (line.trim() === "") {
-      nodes.push(<div key={i} style={{ height: 6 }} />);
-    } else if (line.trim()) {
-      nodes.push(<p key={i} style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.75, margin: "0 0 8px" }} dangerouslySetInnerHTML={{ __html: line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") }} />);
+  return parseMarkdown(text).map((b, i) => {
+    const indent = "depth" in b ? b.depth * 18 : 0;
+    switch (b.t) {
+      case "h1": return <h2 key={i} style={{ fontSize: 20, fontWeight: 800, color: "var(--lc-text-1)", letterSpacing: "-0.02em", margin: "0 0 20px", fontFamily: "var(--font-display)" }}>{b.text}</h2>;
+      case "h2": return <h3 key={i} style={{ fontSize: 14, fontWeight: 700, color: "#34407d", letterSpacing: "0.02em", textTransform: "uppercase" as const, margin: "28px 0 10px", paddingBottom: 6, borderBottom: "1px solid rgba(52,64,125,0.15)", fontFamily: "var(--font-mono)" }}>{b.text}</h3>;
+      case "h3": return <h4 key={i} style={{ fontSize: 14, fontWeight: 700, color: "var(--lc-text-1)", margin: "18px 0 6px" }}>{b.text}</h4>;
+      case "h4": return <h5 key={i} style={{ fontSize: 13.5, fontWeight: 700, color: "var(--lc-text-2)", margin: "14px 0 4px" }}>{b.text}</h5>;
+      case "bold-line": return <div key={i} style={{ fontWeight: 700, color: "var(--lc-text-1)", fontSize: 13.5, margin: "8px 0 4px" }}>{b.text}</div>;
+      case "bullet": return (
+        <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 6, marginLeft: indent }}>
+          <div style={{ width: 5, height: 5, borderRadius: "50%", background: b.depth ? "transparent" : "#34407d", border: b.depth ? "1px solid #34407d" : "none", flexShrink: 0, marginTop: 8 }} />
+          <span style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: b.html }} />
+        </div>);
+      case "numbered": return (
+        <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 8, marginLeft: indent }}>
+          <div style={{ width: 22, height: 22, borderRadius: "50%", background: "rgba(52,64,125,0.1)", border: "1px solid rgba(52,64,125,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, color: "#34407d", flexShrink: 0, marginTop: 1 }}>{b.num}</div>
+          <span style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.65 }} dangerouslySetInnerHTML={{ __html: b.html }} />
+        </div>);
+      case "quote": return <p key={i} style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.7, margin: "0 0 8px", paddingLeft: 12, borderLeft: "3px solid var(--lc-border)" }} dangerouslySetInnerHTML={{ __html: b.html }} />;
+      case "table": return (
+        <div key={i} style={{ overflowX: "auto", margin: "12px 0 20px" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr>{b.headers.map((h, hi) => <th key={hi} style={{ padding: "10px 14px", textAlign: "left", fontWeight: 700, color: "var(--lc-text-3)", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase" as const, borderBottom: "2px solid var(--lc-border)", whiteSpace: "nowrap", background: "var(--lc-bg)" }} dangerouslySetInnerHTML={{ __html: h }} />)}</tr>
+            </thead>
+            <tbody>
+              {b.rows.map((row, ri) => (
+                <tr key={ri} style={{ background: ri % 2 === 0 ? "var(--lc-surface)" : "var(--lc-bg)" }}>
+                  {row.map((cell, ci) => <td key={ci} style={{ padding: "10px 14px", color: "var(--lc-text-2)", borderBottom: "1px solid var(--lc-border)", lineHeight: 1.5, verticalAlign: "top" }} dangerouslySetInnerHTML={{ __html: cell }} />)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>);
+      case "rule": return <hr key={i} style={{ border: "none", borderTop: "1px solid var(--lc-border)", margin: "20px 0" }} />;
+      case "gap": return <div key={i} style={{ height: 6 }} />;
+      case "para": return <p key={i} style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.75, margin: "0 0 8px" }} dangerouslySetInnerHTML={{ __html: b.html }} />;
     }
-    i++;
-  }
-  return nodes;
+  });
 }
 
 // ── Mode card ─────────────────────────────────────────────────────────────────
@@ -235,7 +214,8 @@ function ModeCard({ mode, isActive, isComplete, isLoading, isRunning, onRun }: {
   return (
     <button
       onClick={onRun}
-      disabled={isRunning && !isLoading}
+      disabled={isRunning}
+      aria-busy={isLoading}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -246,7 +226,7 @@ function ModeCard({ mode, isActive, isComplete, isLoading, isRunning, onRun }: {
         borderRadius: 10,
         border: isActive ? `2px solid ${borderColor}` : `1px solid ${borderColor}`,
         background: bg,
-        cursor: (isRunning && !isLoading) ? "not-allowed" : "pointer",
+        cursor: isLoading ? "progress" : isRunning ? "not-allowed" : "pointer",
         fontFamily: "inherit",
         transition: "all 200ms ease",
         boxShadow: shadow,
@@ -262,8 +242,9 @@ function ModeCard({ mode, isActive, isComplete, isLoading, isRunning, onRun }: {
           <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#34407d", flexShrink: 0, display: "inline-block" }} />
         )}
         <span style={{ fontSize: 13, fontWeight: 700, color: labelColor, lineHeight: 1.3 }}>
-          {isLoading ? "Analyzing..." : mode.label}
+          {mode.label}
         </span>
+        {isLoading && <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--lc-text-3)" }}>Analyzing…</span>}
       </div>
       <p style={{ fontSize: 12, color: "var(--lc-text-3)", lineHeight: 1.55, margin: 0, fontWeight: 400 }}>
         {mode.description}
@@ -466,8 +447,8 @@ function SuggestionsPanel({ situation, onAdd }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ situation }),
       });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || "Could not generate suggestions.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) throw new Error(describeFailure({ status: res.status, data, isPro: true }));
       setAlternatives(data.alternatives ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -545,10 +526,11 @@ function SuggestionsPanel({ situation, onAdd }: {
 
 // ── Results panel ─────────────────────────────────────────────────────────────
 
-function ResultsPanel({ activeMode, results, onSwitchMode, loading, situation, onAddToSituation, explorerActive, onExplorerClick, isPro }: {
+function ResultsPanel({ activeMode, results, gates, onSwitchMode, loading, situation, onAddToSituation, explorerActive, onExplorerClick, isPro }: {
   isPro: boolean;
   activeMode: Mode | null;
   results: Partial<Record<Mode, ModeResult>>;
+  gates: Partial<Record<Mode, string>>;
   onSwitchMode: (m: Mode) => void;
   loading: Mode | null;
   situation: string;
@@ -563,8 +545,9 @@ function ResultsPanel({ activeMode, results, onSwitchMode, loading, situation, o
 
   const currentResult = activeMode ? results[activeMode] : null;
   const activeConfig = MODES.find(m => m.id === activeMode);
-  const showGate = currentResult && isGateMessage(currentResult.content);
-  const showSuggestButton = currentResult && isOneOptionGate(currentResult.content);
+  const gateText = activeMode && !currentResult ? gates[activeMode] : undefined;
+  const showGate = !!gateText;
+  const showSuggestButton = !!gateText && isOneOptionGate(gateText);
   const showExplorerContent = explorerActive && !loading;
 
   const hasAnyTab = completedModes.length > 0 || (activeMode !== null) || hasSituation;
@@ -583,6 +566,7 @@ function ResultsPanel({ activeMode, results, onSwitchMode, loading, situation, o
               <button
                 key={m.id}
                 onClick={() => { onSwitchMode(m.id); }}
+                disabled={loading !== null}
                 style={{
                   padding: "12px 18px", fontSize: 13, fontWeight: 600,
                   cursor: "pointer", background: "none", border: "none",
@@ -665,7 +649,7 @@ function ResultsPanel({ activeMode, results, onSwitchMode, loading, situation, o
       {/* Gate message */}
       {!explorerActive && showGate && !loading && (
         <div style={{ padding: "28px 32px" }}>
-          <p style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.7, margin: 0 }}>{currentResult.content}</p>
+          <p style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.7, margin: 0 }}>{gateText}</p>
           {showSuggestButton && (
             isPro ? <SuggestionsPanel situation={situation} onAdd={onAddToSituation} /> : <ProLock feature="Suggest alternatives" />
           )}
@@ -673,7 +657,7 @@ function ResultsPanel({ activeMode, results, onSwitchMode, loading, situation, o
       )}
 
       {/* Normal result content */}
-      {!explorerActive && currentResult && !showGate && !loading && (
+      {!explorerActive && currentResult && !loading && (
         <div style={{ padding: "28px 32px", maxWidth: 900 }}>
           {renderMarkdown(stripLevel2Cta(currentResult.content))}
           {(() => {
@@ -710,8 +694,8 @@ function DecisionExplorerPanel({ situation }: { situation: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ situation, question: q }),
       });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || "Something went wrong.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) throw new Error(describeFailure({ status: res.status, data, isPro: true }));
       setHistory(prev => [...prev, { question: q, answer: data.result, timestamp: Date.now() }]);
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
     } catch (err) {
@@ -893,7 +877,7 @@ function buildDecisionArtifactContent(situation: string, results: Partial<Record
   return parts.join("\n\n---\n\n");
 }
 
-export default function DecisionLabClient({ user, initialProjectId, isPro, initialQuota }: Props) {
+export default function DecisionLabClient({ user, initialProjectId, isPro, initialQuota, profile }: Props) {
   const [quota, setQuota] = useState<Quota | null>(initialQuota);
   const [upgradeMessage, setUpgradeMessage] = useState("");
   const [situation, setSituation] = useState("");
@@ -901,6 +885,11 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
   const [results, setResults] = useState<Partial<Record<Mode, ModeResult>>>({});
   const [loading, setLoading] = useState<Mode | null>(null);
   const [error, setError] = useState("");
+  // Gate replies ("I need at least two options") are NOT analyses: never a completed tab,
+  // never saved to the Decision Log or the project. Kept here, per mode, until re-run.
+  const [gates, setGates] = useState<Partial<Record<Mode, string>>>({});
+  const [failedMode, setFailedMode] = useState<Mode | null>(null);
+  const inFlight = useRef<Mode | null>(null);
   const [sessions, setSessions] = useState<DecisionSession[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -982,18 +971,22 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
   }
 
   async function runMode(mode: Mode) {
+    // One analysis at a time: a second click (card, tab or double click) while one is
+    // running never sends another request or reserves another Free allowance unit.
+    if (inFlight.current) return;
     // Always read from ref — guarantees latest value regardless of render timing
     const currentSituation = situationRef.current || situation;
     if (!currentSituation.trim()) return;
     setActiveMode(mode);
     setExplorerActive(false);
     setError("");
+    setFailedMode(null);
     setUpgradeMessage("");
 
-    // Use cached result unless it is a gate message — gate messages must re-run after the user adds options
-    const existing = results[mode];
-    if (existing && !isGateMessage(existing.content)) return;
+    // A completed result is reused; a gate reply (not an analysis) is re-run.
+    if (results[mode]) return;
 
+    inFlight.current = mode;
     setLoading(mode);
     prevSituationRef.current = currentSituation;
 
@@ -1005,42 +998,64 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ situation: currentSituation.trim(), mode, project_id: selectedProjectId, request_id: requestId }),
       });
-      const res = await send().catch(() => send());   // a dropped connection is retried once, with the same id
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 403 && data.error === "upgrade_required") {
+      let res: Response;
+      try { res = await send().catch(() => send()); }   // a dropped connection is retried once, with the same id
+      catch { setError(describeFailure({ status: null, data: null, isPro })); setFailedMode(mode); return; }
+      const data = await res.json().catch(() => null);
+      if (res.status === 403 && data?.error === "upgrade_required") {
         if (typeof data.used === "number") setQuota({ used: data.used, limit: data.limit, resets_at: data.resets_at });
         setUpgradeMessage(data.message ?? "Upgrade to Pro to continue.");
         return;
       }
-      if (!res.ok || data.error) throw new Error(data.message || data.error || "Analysis failed.");
+      if (!res.ok || !data || data.error || typeof data.result !== "string") {
+        setError(describeFailure({ status: res.ok ? 500 : res.status, data, isPro }));
+        setFailedMode(mode);
+        return;
+      }
       if (data.quota) setQuota(data.quota);
 
+      if (data.gate || isGateMessage(data.result)) {
+        setGates(prev => ({ ...prev, [mode]: data.result }));
+        return;   // not an analysis: no completed tab, no Decision Log entry
+      }
       const newResults = { ...results, [mode]: { content: data.result, generatedAt: Date.now() } };
       setResults(newResults);
+      setGates(prev => { const next = { ...prev }; delete next[mode]; return next; });
       persistSession(newResults, currentSituation.trim());
       if (Array.isArray(data.source_artifact_ids)) setContextSourceIds(data.source_artifact_ids);
       setSaveStatus("idle");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
+      inFlight.current = null;
       setLoading(null);
     }
   }
 
+  function retryFailed() {
+    if (failedMode) runMode(failedMode);
+  }
+
   function openSession(s: DecisionSession) {
+    const completed = Object.fromEntries(Object.entries(s.results).filter(([, r]) => r && !isGateMessage(r.content))) as Partial<Record<Mode, ModeResult>>;
+    situationRef.current = s.situation;
     setSituation(s.situation);
-    setResults(s.results);
+    setResults(completed);
+    setGates({});
     setSessionId(s.id);
-    setActiveMode(Object.keys(s.results)[0] as Mode ?? null);
+    setActiveMode(Object.keys(completed)[0] as Mode ?? null);
     setStaleWarning(false);
     setError("");
+    setFailedMode(null);
     setSaveStatus("idle");
     setContextSourceIds([]);
   }
 
   function startNew() {
+    situationRef.current = "";
     setSituation("");
     setResults({});
+    setGates({});
+    setFailedMode(null);
+    setUpgradeMessage("");
     setActiveMode(null);
     setSessionId(null);
     setStaleWarning(false);
@@ -1094,12 +1109,14 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
       delete next["compare-options"];
       return next;
     });
+    setGates(prev => { const next = { ...prev }; delete next["compare-options"]; return next; });
+    setError("");
     mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   return (
     <div style={{ display: "flex", height: "100vh", overflow: "hidden", background: "var(--lc-bg)" }}>
-      <AppSidebar activeHref={selectedProject ? "/projects" : "/decision-lab"} profile={null} user={user} />
+      <AppSidebar activeHref={selectedProject ? "/projects" : "/decision-lab"} profile={profile} user={user} />
 
       <div className="app-shell-main" style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
       {/* Inside a project, Decision Lab sits in the project shell — the shared
@@ -1136,7 +1153,7 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
               </p>
             </div>
             <div className="dl-header-actions" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <ProjectPicker projects={projects} selectedId={selectedProjectId} onSelect={id => { setSelectedProjectId(id); setSaveStatus("idle"); }} />
+              <ProjectPicker projects={projects} selectedId={selectedProjectId} onSelect={id => { setSelectedProjectId(id); setSaveStatus("idle"); setError(""); setFailedMode(null); }} />
               {Object.keys(results).length > 0 && selectedProjectId && (
                 <button
                   onClick={saveToProject}
@@ -1189,7 +1206,7 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
           {staleWarning && (
             <div style={{ background: "var(--lc-amber-bg)", border: "1px solid rgba(181,116,31,0.3)", borderRadius: 10, padding: "12px 16px", marginBottom: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
               <span style={{ fontSize: 13, color: "var(--lc-amber)" }}>You have changed your situation. Previous analyses may no longer reflect the updated information.</span>
-              <button onClick={() => { setResults({}); setActiveMode(null); setStaleWarning(false); }} style={{ fontSize: 12, fontWeight: 700, color: "var(--lc-amber)", background: "none", border: "1px solid rgba(181,116,31,0.3)", borderRadius: 6, padding: "4px 10px", cursor: "pointer", whiteSpace: "nowrap" as const, fontFamily: "inherit" }}>
+              <button onClick={() => { setResults({}); setGates({}); setActiveMode(null); setStaleWarning(false); setError(""); setFailedMode(null); }} style={{ fontSize: 12, fontWeight: 700, color: "var(--lc-amber)", background: "none", border: "1px solid rgba(181,116,31,0.3)", borderRadius: 6, padding: "4px 10px", cursor: "pointer", whiteSpace: "nowrap" as const, fontFamily: "inherit" }}>
                 Clear old results
               </button>
             </div>
@@ -1197,8 +1214,14 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
 
           {/* Error */}
           {error && (
-            <div style={{ background: "var(--lc-red-bg)", border: "1px solid var(--lc-red-border)", borderRadius: 10, padding: "12px 16px", marginBottom: 16, fontSize: 14, color: "var(--lc-red)" }}>
-              {error}
+            <div role="alert" className="dl-error" style={{ background: "var(--lc-red-bg)", border: "1px solid var(--lc-red-border)", borderRadius: 10, padding: "12px 16px", marginBottom: 16, fontSize: 14, color: "var(--lc-red)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+              <span style={{ minWidth: 0, flex: "1 1 260px" }}>{error}</span>
+              <span style={{ display: "flex", gap: 8 }}>
+                {failedMode && !loading && (
+                  <button onClick={retryFailed} style={{ fontSize: 12.5, fontWeight: 700, color: "var(--lc-red)", background: "none", border: "1px solid var(--lc-red-border)", borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontFamily: "inherit" }}>Retry</button>
+                )}
+                <button onClick={() => { setError(""); setFailedMode(null); }} aria-label="Dismiss" style={{ fontSize: 12.5, fontWeight: 600, color: "var(--lc-red)", background: "none", border: "none", padding: "5px 6px", cursor: "pointer", fontFamily: "inherit" }}>Dismiss</button>
+              </span>
             </div>
           )}
 
@@ -1233,16 +1256,19 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
             activeMode={activeMode}
             results={results}
             onSwitchMode={mode => {
+              if (inFlight.current) return;
               setActiveMode(mode);
               setExplorerActive(false);
-              const existing = results[mode];
-              if (!existing || isGateMessage(existing.content)) runMode(mode);
+              setError("");
+              setFailedMode(null);
+              if (!results[mode] && !gates[mode]) runMode(mode);
             }}
+            gates={gates}
             loading={loading}
             situation={situation}
             onAddToSituation={addToSituation}
             explorerActive={explorerActive}
-            onExplorerClick={() => { setExplorerActive(true); setActiveMode(null); }}
+            onExplorerClick={() => { setExplorerActive(true); setActiveMode(null); setError(""); setFailedMode(null); }}
           />
 
         </div>
