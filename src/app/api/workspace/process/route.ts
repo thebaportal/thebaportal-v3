@@ -3,6 +3,7 @@ import { createMessage } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { EVIDENCE_RULES } from "@/lib/projects/grounding";
+import { DELIVERABLE_RULE, splitDeliverable } from "@/lib/deliverable";
 
 const SYSTEM_PROMPT = `You are a Senior Business Analyst and process improvement specialist with 20+ years of experience mapping and redesigning business processes across banking, healthcare, retail, technology, and government. You are trained in Business Process Modelling Notation (BPMN), Lean, and Six Sigma principles.
 
@@ -217,7 +218,7 @@ export async function POST(request: Request) {
     const response = await createMessage({
       model: "claude-sonnet-4-6",
       max_tokens: maxTokens,
-      system: (SYSTEM_PROMPT + EVIDENCE_RULES).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
+      system: (SYSTEM_PROMPT + EVIDENCE_RULES + DELIVERABLE_RULE).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
       messages: anthropicMessages,
     });
 
@@ -228,7 +229,9 @@ export async function POST(request: Request) {
     // stop_reason === "max_tokens" means the model was cut off mid-generation,
     // not that it finished. The client must not treat this as a completed,
     // saveable/approvable deliverable.
-    return NextResponse.json({ response: text, truncated: response.stop_reason === "max_tokens" });
+    // Only the document is the deliverable (saved, exported); the note stays in the chat.
+    const parts = splitDeliverable(text);
+    return NextResponse.json({ response: parts.document, ...(parts.note ? { note: parts.note } : {}), truncated: response.stop_reason === "max_tokens" });
 
   } catch (error) {
     console.error("Process analyzer error:", error);

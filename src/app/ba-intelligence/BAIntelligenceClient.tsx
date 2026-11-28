@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import AppSidebar from "@/components/AppSidebar";
 import ProjectNavBar from "@/components/ProjectNavBar";
@@ -77,9 +78,7 @@ const MIN_INPUT_LENGTH = 40;
 const LAST_PROJECT_KEY = "ba_intel_last_project";
 const activeSessionKey = (projectId: string) => `ba_intel_active_session_${projectId}`;
 
-function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
+
 
 // ── Project selection screen ──────────────────────────────────────────────────
 function ProjectSelectScreen({ projects, onSelect }: { projects: ProjectOption[]; onSelect: (id: string) => void }) {
@@ -162,7 +161,7 @@ function SessionHistoryPanel({ visible, sessions, loading, onOpen, onClose }: {
                 onMouseLeave={e => (e.currentTarget.style.background = "none")}
               >
                 <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--lc-text-1)", marginBottom: 3 }}>{s.source_label}</div>
-                <div style={{ fontSize: 12, color: "var(--lc-text-4)", marginBottom: 6 }}>{fmtDate(s.created_at)}</div>
+                <div style={{ fontSize: 12, color: "var(--lc-text-4)", marginBottom: 6 }}><LocalDate iso={s.created_at}/></div>
                 <div style={{ fontSize: 12.5, color: "var(--lc-text-3)", lineHeight: 1.5, marginBottom: 6, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as never }}>
                   {s.source_preview}
                 </div>
@@ -606,7 +605,7 @@ export default function BAIntelligenceClient({ user, profile, initialProjects, i
 
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
                   <div style={{ fontSize: 13, color: "var(--lc-text-3)" }}>
-                    <strong style={{ color: "var(--lc-text-1)" }}>{session.source_label}</strong> · {fmtDate(session.created_at)}
+                    <strong style={{ color: "var(--lc-text-1)" }}>{session.source_label}</strong> · <LocalDate iso={session.created_at}/>
                   </div>
                   {rejectedCount > 0 && (
                     <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--lc-text-3)", cursor: "pointer" }}>

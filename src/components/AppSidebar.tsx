@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getInitials } from "@/lib/initials";
 import {
-  Settings, LogOut, User, ChevronLeft, ChevronRight, Menu, X, ArrowUpRight,
+  Settings, LogOut, ChevronLeft, ChevronRight, Menu, X, ArrowUpRight,
   FileText, Folders,
 } from "lucide-react";
 
@@ -289,7 +289,6 @@ export default function AppSidebar({ activeHref, profile, user }: AppSidebarProp
             {/* Account actions */}
             <div style={{ padding: 6 }}>
               {[
-                { icon: <User size={14} />, label: "Profile", href: "/settings" },
                 { icon: <Settings size={14} />, label: "Settings", href: "/settings" },
               ].map(it => (
                 <button

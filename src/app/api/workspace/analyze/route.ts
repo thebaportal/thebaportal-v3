@@ -3,6 +3,7 @@ import { createMessage } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { EVIDENCE_RULES } from "@/lib/projects/grounding";
+import { DELIVERABLE_RULE, splitDeliverable } from "@/lib/deliverable";
 
 const SYSTEM_PROMPT = `You are a Senior Business Analyst with 20+ years of experience. Your job in Problem Analysis is to DIAGNOSE — to understand what is happening and why. You do not prescribe solutions, write requirements, or design future states.
 
@@ -55,11 +56,8 @@ Things that are unclear, unconfirmed, or contradictory in the information provid
 Rate the confidence in this analysis: High / Medium / Low
 Explain briefly what would increase confidence (e.g. data access, stakeholder interviews, process observation).
 
----
-Analysis complete.
-[X] root causes identified. [Y] assumptions require validation. [Z] open questions logged.
-Confidence Level: [High/Medium/Low].
-Recommended next workstream: [Requirements / Stakeholder Analysis / Process Analysis — whichever is most appropriate based on the problem].
+CHAT NOTE (after the closing marker; not part of the document):
+One or two sentences: how many root causes, assumptions to validate and open questions you logged, and which work area makes most sense next (Requirements, Stakeholder Analysis or Process Analysis).
 
 ---
 
@@ -117,7 +115,7 @@ export async function POST(request: Request) {
     const response = await createMessage({
       model: "claude-sonnet-4-6",
       max_tokens: maxTokens,
-      system: SYSTEM_PROMPT + EVIDENCE_RULES,
+      system: SYSTEM_PROMPT + EVIDENCE_RULES + DELIVERABLE_RULE,
       messages: anthropicMessages,
     });
 
@@ -128,7 +126,9 @@ export async function POST(request: Request) {
     // stop_reason === "max_tokens" means the model was cut off mid-generation,
     // not that it finished. The client must not treat this as a completed,
     // saveable/approvable deliverable.
-    return NextResponse.json({ response: text, truncated: response.stop_reason === "max_tokens" });
+    // Only the document is the deliverable (saved, exported); the note stays in the chat.
+    const parts = splitDeliverable(text);
+    return NextResponse.json({ response: parts.document, ...(parts.note ? { note: parts.note } : {}), truncated: response.stop_reason === "max_tokens" });
 
   } catch (error) {
     console.error("Workspace analyze error:", error);

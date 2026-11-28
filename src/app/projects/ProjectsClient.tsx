@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import LocalDate from "@/components/LocalDate";
 import { useRouter } from "next/navigation";
 import AppSidebar from "@/components/AppSidebar";
 
@@ -25,9 +26,7 @@ interface Props {
   organizations: Organization[];
 }
 
-function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
+
 
 // A project card is a destination, not a status readout — name, a one-line
 // sense of what it's about, when it last moved, and a way in. Everything
@@ -69,7 +68,7 @@ function ProjectCard({ project, onOpen }: { project: Project; onOpen: () => void
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 4 }}>
         <span style={{ fontSize: 11.5, color: "var(--lc-text-4)" }}>
-          Updated {fmtDate(project.updated_at)}
+          Updated <LocalDate iso={project.updated_at}/>
         </span>
         <span style={{
           display: "flex", alignItems: "center", gap: 4, fontSize: 13, fontWeight: 700,

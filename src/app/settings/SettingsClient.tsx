@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { useRouter } from "next/navigation";
 import { siteUrl } from "@/lib/siteUrl";
 import { getInitials } from "@/lib/initials";
@@ -14,6 +15,7 @@ interface Props {
   subscriptionStatus: string | null;
   periodEnd: string | null;
   hasPortal: boolean;
+  initialTab?: string;   // ?tab=billing etc.
 }
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
@@ -41,9 +43,9 @@ const NAV: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: "billing",       label: "Billing",       icon: <IconCreditCard /> },
 ];
 
-export default function SettingsClient({ userId, email, fullName, isPro, subscriptionStatus, periodEnd, hasPortal }: Props) {
+export default function SettingsClient({ userId, email, fullName, isPro, subscriptionStatus, periodEnd, hasPortal, initialTab }: Props) {
   const router = useRouter();
-  const [tab, setTab]                 = useState<Tab>("profile");
+  const [tab, setTab]                 = useState<Tab>(NAV.some(n => n.id === initialTab) ? (initialTab as Tab) : "profile");
   const [name, setName]               = useState(fullName);
   const [saving, setSaving]           = useState(false);
   const [saved, setSaved]             = useState(false);
@@ -294,7 +296,7 @@ function BillingPanel({ isPro, subscriptionStatus, periodEnd, hasPortal }: {
   const [error, setError]     = useState("");
 
   const formattedDate = periodEnd
-    ? new Date(periodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+    ? formatDay(periodEnd)
     : null;
 
   const isCancelled = subscriptionStatus === "canceled" || subscriptionStatus === "cancelled";

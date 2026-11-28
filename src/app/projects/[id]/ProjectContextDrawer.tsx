@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import LocalDate from "@/components/LocalDate";
 import { parseContextBlocks } from "@/lib/projects/contextText";
 
 interface ContextNote {
@@ -19,9 +20,7 @@ interface Props {
   onNoteAdded?: (note: { id: string; source_label: string; source_text: string; created_at: string }) => void;
 }
 
-function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
+
 
 // Source/type label a BA Intelligence-analyzed session already carries
 // ("Stakeholder Input" etc.) reads fine as-is; a plain logged note is
@@ -158,7 +157,7 @@ export default function ProjectContextDrawer({ projectId, overview, onClose, onN
               <div key={note.id} style={{ padding: "11px 13px", borderRadius: 9, border: "1px solid var(--lc-border)", background: "var(--lc-surface)", marginBottom: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 5 }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: "var(--teal)" }}>{sourceTypeLabel(note)}</span>
-                  <span style={{ fontSize: 10.5, color: "var(--lc-text-4)", flexShrink: 0 }}>{fmtDate(note.created_at)}</span>
+                  <span style={{ fontSize: 10.5, color: "var(--lc-text-4)", flexShrink: 0 }}><LocalDate iso={note.created_at}/></span>
                 </div>
                 <p style={{ fontSize: 12.5, color: "var(--lc-text-2)", lineHeight: 1.55, margin: 0 }}>{note.source_preview}</p>
               </div>

@@ -213,20 +213,6 @@ export default function DocumentViewer({ content, title, accentColor = "#34407d"
       continue;
     }
 
-    // Analysis complete / confidence block — special callout
-    const tLower = t.toLowerCase();
-    if (tLower.includes("analysis complete") || tLower.includes("confidence level") || tLower.includes("recommended next workstream")) {
-      nodes.push(
-        <div key={i} style={{ padding: "10px 16px", background: `${accentColor}08`, border: `1px solid ${accentColor}20`, borderRadius: 8, margin: "6px 0", display: "flex", alignItems: "flex-start", gap: 10 }}>
-          <span style={{ color: accentColor, flexShrink: 0, marginTop: 2, fontSize: 12 }}>◆</span>
-          <p style={{ fontSize: 14, color: "var(--lc-text-2)", lineHeight: 1.65, margin: 0, fontStyle: "italic" }}>
-            <InlineText text={t.replace(/\*\*/g, "")} />
-          </p>
-        </div>
-      );
-      i++; continue;
-    }
-
     // Bold-only line
     if (t.startsWith("**") && t.endsWith("**")) {
       const text = t.slice(2, -2);

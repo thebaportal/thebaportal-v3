@@ -3,6 +3,7 @@ import { createMessage } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { EVIDENCE_RULES } from "@/lib/projects/grounding";
+import { DELIVERABLE_RULE, splitDeliverable } from "@/lib/deliverable";
 
 const SYSTEM_PROMPT = `You are a Senior Business Analyst specialising in stakeholder analysis and engagement strategy. Your job is to map who influences the success of a project, understand their positions, and design an engagement approach.
 
@@ -76,10 +77,8 @@ Stakeholders who represent the highest risk to project success and why.
 ## Assumptions
 Assumptions made about stakeholder positions. Each must be validated through direct engagement.
 
----
-Stakeholder analysis complete.
-[X] stakeholders mapped. [Y] high-influence stakeholders identified. [Z] predicted objections documented.
-Recommended next workstream: [Requirements — if stakeholder positions are clear / Problem Analysis — if stakeholder input has changed the problem understanding].
+CHAT NOTE (after the closing marker; not part of the document):
+One or two sentences: how many stakeholders you mapped and how many have high influence, and which work area makes most sense next (Requirements if stakeholder positions are clear, Problem Analysis if stakeholder input changed the problem).
 
 ---
 
@@ -136,7 +135,7 @@ export async function POST(request: Request) {
     const response = await createMessage({
       model: "claude-sonnet-4-6",
       max_tokens: maxTokens,
-      system: (SYSTEM_PROMPT + EVIDENCE_RULES).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
+      system: (SYSTEM_PROMPT + EVIDENCE_RULES + DELIVERABLE_RULE).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
       messages: anthropicMessages,
     });
 
@@ -147,7 +146,9 @@ export async function POST(request: Request) {
     // stop_reason === "max_tokens" means the model was cut off mid-generation,
     // not that it finished. The client must not treat this as a completed,
     // saveable/approvable deliverable.
-    return NextResponse.json({ response: text, truncated: response.stop_reason === "max_tokens" });
+    // Only the document is the deliverable (saved, exported); the note stays in the chat.
+    const parts = splitDeliverable(text);
+    return NextResponse.json({ response: parts.document, ...(parts.note ? { note: parts.note } : {}), truncated: response.stop_reason === "max_tokens" });
   } catch (error) {
     console.error("Stakeholder analysis error:", error);
     return NextResponse.json({ error: "Analysis failed. Please try again." }, { status: 500 });

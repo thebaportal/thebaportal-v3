@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import LocalDate from "@/components/LocalDate";
 import AppSidebar from "@/components/AppSidebar";
 import ProjectNavBar from "@/components/ProjectNavBar";
 import { ArtifactViewer } from "@/app/projects/[id]/ProjectWorkspaceClient";
@@ -1192,7 +1193,7 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
               {savedOutputs.map(a => (
                 <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
-                    Saved analysis{a.title ? ` · ${a.title}` : ""} · {statusLabel(a.status)} · {new Date(a.updated_at ?? a.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}
+                    Saved analysis{a.title ? ` · ${a.title}` : ""} · {statusLabel(a.status)} · <LocalDate iso={a.updated_at ?? a.created_at}/>
                   </span>
                   <button onClick={() => setViewingOutput(a)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 12, fontWeight: 600, color: "var(--teal)", fontFamily: "inherit", whiteSpace: "nowrap" }}>
                     Open saved version →

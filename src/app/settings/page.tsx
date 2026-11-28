@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import SettingsClient from "./SettingsClient";
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams?: { tab?: string } }) {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/auth/login");
@@ -33,6 +33,7 @@ export default async function SettingsPage() {
       subscriptionStatus={profile?.subscription_status ?? null}
       periodEnd={profile?.subscription_current_period_end ?? null}
       hasPortal={!!profile?.stripe_customer_id}
+      initialTab={searchParams?.tab}
     />
   );
 }

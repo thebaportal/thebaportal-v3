@@ -2,161 +2,23 @@
 
 import { useState } from "react";
 import AppSidebar from "@/components/AppSidebar";
+import { TEMPLATES, templateFilename, type StudioTemplate } from "@/lib/templateCatalog";
 
 interface Props {
   profile: { full_name: string | null; subscription_tier: string | null } | null;
   user: { email: string };
 }
 
-// ── Template definitions ───────────────────────────────────────────────────────
-const TEMPLATES = [
-  {
-    id: "brd",
-    category: "Requirements",
-    categoryColor: "#52658a",
-    label: "Business Requirements Document",
-    short: "BRD",
-    desc: "Full BRD covering objectives, scope, stakeholders, requirements, assumptions, risks, and approval sign-off.",
-    pages: "8–12 pages",
-    standard: "For sponsor sign-off",
-    sections: ["Executive Summary", "Business Objectives", "Scope", "Stakeholder Register", "Business Requirements", "Assumptions & Constraints", "Risks", "Success Criteria", "Approval"],
-    color: "#52658a",
-  },
-  {
-    id: "frd",
-    category: "Requirements",
-    categoryColor: "#52658a",
-    label: "Functional Requirements Document",
-    short: "FRD",
-    desc: "System-level FRD with functional requirements by module, NFR table, business rules, integration specs, and open issues log.",
-    pages: "6–10 pages",
-    standard: "For technical & delivery teams",
-    sections: ["Purpose", "System Overview", "User Types", "Functional Requirements", "Non-Functional Requirements", "Business Rules", "Integration Requirements", "Data Requirements", "Open Issues"],
-    color: "#3b72ac",
-  },
-  {
-    id: "usecases",
-    category: "Requirements",
-    categoryColor: "#52658a",
-    label: "Use Case Document",
-    short: "Use Cases",
-    desc: "Complete use case template with actor table, use case summary matrix, and detailed use case specs including alternative and exception flows.",
-    pages: "4–8 pages",
-    standard: "For detailed functional specs",
-    sections: ["System Overview", "Actor Definitions", "Use Case Summary", "Detailed Use Cases", "Alternative Flows", "Exception Flows"],
-    color: "#74628f",
-  },
-  {
-    id: "stakeholder-register",
-    category: "Stakeholders",
-    categoryColor: "#8a7440",
-    label: "Stakeholder Register",
-    short: "RACI",
-    desc: "Stakeholder register with influence/interest grid, RACI matrix, engagement strategy, and communication plan template.",
-    pages: "3–5 pages",
-    standard: "For stakeholder planning",
-    sections: ["Stakeholder List", "Influence / Interest Grid", "RACI Matrix", "Engagement Strategy", "Communication Plan"],
-    color: "#8a7440",
-  },
-  {
-    id: "business-case",
-    category: "Strategy",
-    categoryColor: "#9c6b4a",
-    label: "Business Case",
-    short: "Biz Case",
-    desc: "Executive-ready business case covering problem statement, options analysis, cost-benefit, risk assessment, and recommendation.",
-    pages: "5–8 pages",
-    standard: "For investment approval",
-    sections: ["Executive Summary", "Problem Statement", "Options Analysis", "Cost-Benefit Analysis", "Risk Assessment", "Recommendation", "Implementation Roadmap"],
-    color: "#9c6b4a",
-  },
-  {
-    id: "process-map",
-    category: "Process",
-    categoryColor: "#6e7c8c",
-    label: "Process Analysis Template",
-    short: "Process",
-    desc: "Current state and future state process analysis with swim lane diagram guide, pain point register, and improvement recommendations.",
-    pages: "4–6 pages",
-    standard: "For current vs future state mapping",
-    sections: ["Process Overview", "Current State", "Pain Points & Bottlenecks", "Root Cause Analysis", "Future State", "Recommendations", "Metrics"],
-    color: "#6e7c8c",
-  },
-  {
-    id: "traceability-matrix",
-    category: "Requirements",
-    categoryColor: "#52658a",
-    label: "Requirements Traceability Matrix",
-    short: "RTM",
-    desc: "RTM linking business requirements to functional requirements, test cases, and user stories. Tracks status through delivery.",
-    pages: "2–4 pages",
-    standard: "For requirements coverage tracking",
-    sections: ["Business Requirements", "Functional Requirements", "Test Cases", "User Stories", "Status Tracking"],
-    color: "#8c5850",
-  },
-  {
-    id: "user-story-backlog",
-    category: "Agile",
-    categoryColor: "#74628f",
-    label: "User Story Backlog Template",
-    short: "Backlog",
-    desc: "Prioritised backlog template with epics, user stories in INVEST format, acceptance criteria, and story point columns.",
-    pages: "2–3 pages",
-    standard: "For sprint planning",
-    sections: ["Epic Summary", "User Stories", "Acceptance Criteria", "Priority", "Story Points", "Sprint Assignment"],
-    color: "#74628f",
-  },
-];
-
 const CATEGORIES = ["All", "Requirements", "Stakeholders", "Strategy", "Process", "Agile"];
 
-// ── Generate simple Word-compatible document ──────────────────────────────────
-function generateDocContent(template: typeof TEMPLATES[0]): string {
-  const now = new Date();
-  const dateStr = now.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-
-  return `${template.label.toUpperCase()}
-
-Project: [Project Name]
-Version: 1.0
-Status: Draft
-Date: ${dateStr}
-Prepared by: [Your Name]
-Organisation: [Organisation Name]
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-DOCUMENT CONTROL
-
-Version History
-Version | Date | Author | Changes
-1.0 | ${dateStr} | [Author] | Initial draft
-
-Review and Approval
-Name | Role | Signature | Date
-[Name] | [Role] | |
-[Name] | [Role] | |
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-${template.sections.map((section, i) => `${i + 1}. ${section.toUpperCase()}
-
-[Complete this section — describe ${section.toLowerCase()} relevant to your project]
-
-`).join("")}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-Generated by The BA Portal — Template Studio
-theBAportal.com
-`;
-}
-
-function downloadTemplate(template: typeof TEMPLATES[0]) {
-  const content = generateDocContent(template);
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+// ── Templates: catalogue in src/lib/templateCatalog.ts; each downloads as a real .docx ──
+async function downloadTemplate(template: StudioTemplate) {
+  const { templateBlob } = await import("@/lib/templateDocx");
+  const blob = await templateBlob(template);
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href     = url;
-  a.download = `${template.short.toLowerCase().replace(/\s+/g, "-")}-template-baportal.txt`;
+  a.download = templateFilename(template);
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -164,14 +26,15 @@ function downloadTemplate(template: typeof TEMPLATES[0]) {
 }
 
 // ── Template card ──────────────────────────────────────────────────────────────
-function TemplateCard({ template }: { template: typeof TEMPLATES[0] }) {
+function TemplateCard({ template }: { template: StudioTemplate }) {
   const [expanded, setExpanded] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
 
-  function handleDownload() {
-    downloadTemplate(template);
-    setDownloaded(true);
-    setTimeout(() => setDownloaded(false), 2500);
+  const [failed, setFailed] = useState(false);
+  async function handleDownload() {
+    setFailed(false);
+    try { await downloadTemplate(template); setDownloaded(true); setTimeout(() => setDownloaded(false), 2500); }
+    catch { setFailed(true); }
   }
 
   return (
@@ -201,7 +64,7 @@ function TemplateCard({ template }: { template: typeof TEMPLATES[0] }) {
         {/* One line on every card — a long audience label truncates (full text
             on hover) rather than wrapping some cards onto two rows. */}
         <div style={{ display: "flex", gap: 12, marginBottom: 16, minWidth: 0 }}>
-          {[{ label: template.pages, icon: "📄" }, { label: template.standard, icon: "📋" }].map((m, i) => (
+          {[{ label: `${template.sections.length} sections`, icon: "📄" }, { label: template.standard, icon: "📋" }].map((m, i) => (
             <span key={m.label} title={m.label} style={{ display: "flex", alignItems: "center", gap: 5, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--lc-text-4)", whiteSpace: "nowrap", flexShrink: i === 0 ? 0 : 1, minWidth: 0 }}>
               {m.icon} <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{m.label}</span>
             </span>
@@ -230,7 +93,7 @@ function TemplateCard({ template }: { template: typeof TEMPLATES[0] }) {
 
       {/* Download row */}
       <div style={{ borderTop: "1px solid rgba(0,0,0,.05)", padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", background: "rgba(0,0,0,.015)" }}>
-        <span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--lc-text-4)" }}>Word-compatible · Editable</span>
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, color: failed ? "var(--lc-red)" : "var(--lc-text-4)" }}>{failed ? "Download failed — please try again" : "Word (.docx) · Editable"}</span>
         <button onClick={handleDownload} style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 16px", borderRadius: 8, background: downloaded ? "var(--lc-green-bg)" : "var(--lc-faint)", border: `1px solid ${downloaded ? "var(--lc-green-border)" : "var(--lc-border)"}`, cursor: "pointer", fontSize: 12.5, fontWeight: 700, color: downloaded ? "var(--lc-green)" : "var(--lc-text-2)", transition: "all .2s" }}>
           {downloaded ? (
             <>
@@ -273,7 +136,7 @@ export default function TemplateStudioClient({ profile, user }: Props) {
               Template Studio
             </h1>
             <p style={{ fontSize: 14, color: "var(--lc-text-3)", lineHeight: 1.6 }}>
-              Practical templates for every common BA deliverable. Download, customise to your organisation, and reuse.
+              Editable Word outlines for common BA deliverables: document control, version history, sign-off and the headed sections to complete. Download, customise to your organisation, and reuse.
             </p>
           </div>
 
@@ -305,7 +168,7 @@ export default function TemplateStudioClient({ profile, user }: Props) {
             {[
               { val: TEMPLATES.length, label: "Templates" },
               { val: "Free", label: "All templates" },
-              { val: "Word", label: "Compatible format" },
+              { val: ".docx", label: "Editable Word documents" },
             ].map((s, i, all) => (
               <div key={s.label} style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <span style={{ fontFamily: "var(--font-display)", fontSize: 16, fontWeight: 800, color: "var(--teal)" }}>{s.val}</span>

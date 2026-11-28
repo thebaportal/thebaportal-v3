@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { formatLongDay, safeTimeZone } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { buildRequirementsWorkbook, buildUserStoriesWorkbook, buildTestingWorkbook } from "@/lib/xlsxExport";
@@ -71,13 +72,13 @@ function parseMeta(raw: unknown): ExportMeta | null {
 
 // Same header rows as the client exports (src/lib/exportDoc.ts metaRows):
 // empty organisation/version omitted, never any internal ids.
-function metaRows(m: ExportMeta): [string, string][] {
+function metaRows(m: ExportMeta, timeZone?: string): [string, string][] {
   const rows: [string, string][] = [["Project", m.projectName]];
   if (m.organization) rows.push(["Organisation", m.organization]);
   rows.push(["Artifact", m.artifactLabel], ["Status", m.status]);
   if (m.version) rows.push(["Version", `v${m.version}`]);
   if (m.updatedAt && !isNaN(Date.parse(m.updatedAt))) {
-    rows.push(["Updated", new Date(m.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })]);
+    rows.push(["Updated", formatLongDay(m.updatedAt, timeZone ?? "UTC")]);   // the viewer's local date when the browser sent its timezone
   }
   return rows;
 }
@@ -89,7 +90,8 @@ export async function POST(request: Request) {
   if (isRateLimited(`ai:${user.id}`)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
 
   try {
-    const { content, title, format, type, projectId, filename, meta } = await request.json();
+    const { content, title, format, type, projectId, filename, meta, timeZone: tzRaw } = await request.json();
+    const viewerTz = safeTimeZone(tzRaw);
     if (!content || !title) return NextResponse.json({ error: "Content and title required" }, { status: 400 });
 
     const dateStr = currentDateStr();
@@ -287,7 +289,7 @@ export async function POST(request: Request) {
             left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }, right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
             insideHorizontal: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }, insideVertical: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
           },
-          rows: metaRows(exportMeta).map(([k, v]) => new TableRow({
+          rows: metaRows(exportMeta, viewerTz).map(([k, v]) => new TableRow({
             children: [
               new TableCell({ width: { size: 1900, type: WidthType.DXA }, margins: { top: 30, bottom: 30, left: 0, right: 120 },
                 children: [new Paragraph({ children: [new TextRun({ text: k, bold: true, size: 19, color: "5B5546" })] })] }),
@@ -415,15 +417,6 @@ export async function POST(request: Request) {
             children: inlineRuns(t.replace(/^\d+\.\s/, ""), 20),
             numbering: { reference: "default-numbering", level: 0, instance: numberedListInstance },
             spacing: { after: 80 },
-          }));
-          i++; continue;
-        }
-
-        if (t.toLowerCase().includes("analysis complete") || t.toLowerCase().includes("recommended next workstream")) {
-          children.push(new Paragraph({
-            children: inlineRuns(t.replace(/\*\*/g, ""), 20, "1F3040"),
-            spacing: { after: 80 },
-            indent: { left: 240 },
           }));
           i++; continue;
         }

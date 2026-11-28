@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import LocalDate from "@/components/LocalDate";
 import type { AttentionItem } from "@/lib/projects/attention";
 import type { ImpactReview, ImpactSummary } from "@/lib/projects/impact";
 import { normalizeContextText } from "@/lib/projects/contextText";
@@ -46,12 +47,7 @@ interface Props {
   onNoteAdded?: (note: { id: string; source_label: string; source_text: string; created_at: string }) => void;
 }
 
-function fmtDateTime(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-}
-function fmtLong(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
+
 
 const ARTIFACT_TYPE_LABEL: Record<string, string> = {
   problem_analysis: "Problem Analysis", stakeholder_analysis: "Stakeholder Analysis",
@@ -216,7 +212,7 @@ export default function ProjectHome({
           </div>
           {(project.created_at || lastUpdated) && (
             <div style={{ fontSize: 12, color: "var(--lc-text-4)", whiteSpace: "nowrap", paddingBottom: 3 }}>
-              {[project.created_at ? `Created ${fmtLong(project.created_at)}` : null, lastUpdated ? `Updated ${fmtLong(lastUpdated)}` : null].filter(Boolean).join(" · ")}
+              {project.created_at && <>Created <LocalDate iso={project.created_at}/></>}{project.created_at && lastUpdated && " · "}{lastUpdated && <>Updated <LocalDate iso={lastUpdated}/></>}
             </div>
           )}
         </div>
@@ -302,7 +298,7 @@ export default function ProjectHome({
             {recentEvents.map(ev => (
               <div key={ev.id} style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "2px 12px", padding: "5px 0" }}>
                 <span style={{ fontSize: 13, color: "var(--lc-text-2)" }}>{ev.text}</span>
-                <span style={{ fontSize: 11.5, color: "var(--lc-text-4)" }}>{ev.sub} · {fmtDateTime(ev.date)}</span>
+                <span style={{ fontSize: 11.5, color: "var(--lc-text-4)" }}>{ev.sub} · <LocalDate iso={ev.date}/></span>
               </div>
             ))}
           </div>

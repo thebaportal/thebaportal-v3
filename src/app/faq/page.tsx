@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 
@@ -101,6 +101,15 @@ function FAQItem({ q, a }: { q: string; a: string }) {
 }
 
 export default function FAQPage() {
+  // Session presence only (no data): swap "Sign in / Get Started" for "Open Projects" when signed in.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    let active = true;
+    import("@/lib/supabase/client").then(({ createClient }) => {
+      createClient().auth.getSession().then(({ data }) => { if (active) setSignedIn(!!data.session); });
+    });
+    return () => { active = false; };
+  }, []);
   return (
     <div style={{ background: "#07070a", color: "#f2f2f8", minHeight: "100vh", fontFamily: "'Open Sans',sans-serif", WebkitFontSmoothing: "antialiased" }}>
 
@@ -112,8 +121,12 @@ export default function FAQPage() {
           </Link>
           <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
             <Link href="/pricing" style={{ fontSize: 13, color: "#505068", textDecoration: "none", transition: "color .15s" }} onMouseEnter={e => (e.currentTarget.style.color = "#9090a8")} onMouseLeave={e => (e.currentTarget.style.color = "#505068")}>Pricing</Link>
+            {signedIn ? (
+              <Link href="/projects" style={{ fontSize: 13, fontWeight: 700, color: "#f5f1e7", background: "#34407d", padding: "7px 16px", borderRadius: 8, textDecoration: "none" }}>Open Projects</Link>
+            ) : (<>
             <Link href="/auth/login"   style={{ fontSize: 13, color: "#505068", textDecoration: "none", transition: "color .15s" }} onMouseEnter={e => (e.currentTarget.style.color = "#9090a8")} onMouseLeave={e => (e.currentTarget.style.color = "#505068")}>Sign in</Link>
             <Link href="/auth/signup"  style={{ fontSize: 13, fontWeight: 700, color: "#f5f1e7", background: "#34407d", padding: "7px 16px", borderRadius: 8, textDecoration: "none" }}>Get Started</Link>
+            </>)}
           </div>
         </div>
       </nav>

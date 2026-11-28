@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import LocalDate from "@/components/LocalDate";
 import { useRouter } from "next/navigation";
 import AppSidebar from "@/components/AppSidebar";
 import ProjectNavBar from "@/components/ProjectNavBar";
@@ -36,7 +37,7 @@ interface Decision {
   id: string; decision_text: string; made_by?: string;
   decision_date?: string; status: string; impact_notes?: string; created_at: string;
 }
-interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; }
+interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; note?: string; }
 // A Project Context note ("Add context") — BA-supplied source material.
 export interface ProjectNote { id: string; source_label: string | null; source_text: string; created_at: string; }
 
@@ -216,7 +217,7 @@ function artifactExportMeta(a: Artifact, ctx: ExportContext): ExportMeta {
 // time, so the same timestamp can format to a different calendar date on
 // each side of a day boundary — a real, reproducible hydration mismatch
 // (React errors #425/#418/#423), not a cosmetic warning.
-function fmtDate(iso:string){ return new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"UTC"}); }
+
 
 // Artifact types with a meaningful structured workbook. Everything else only
 // ever offers Word/PDF/Print — a free-text analysis has no rows and columns to give.
@@ -891,7 +892,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated}];
+      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated, ...(data.note ? {note:String(data.note)} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id, reply)) {
@@ -931,7 +932,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       const continuation = data.response ?? "";
       const stillTruncated = !!data.truncated;
       const mergedContent = target.content + continuation;
-      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated} : m);
+      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated, ...(data.note ? {note:String(data.note)} : m.note ? {note:m.note} : {})} : m);
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!stillTruncated && isAnalysisDone(ws.id, mergedContent)) {
@@ -1055,7 +1056,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated}];
+      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
@@ -1098,7 +1099,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated}];
+      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
@@ -1320,7 +1321,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
               const prov = provenanceInfo(a);
               return (
                 <span key={a.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
-                  <span>{prov.statusLabel.charAt(0).toUpperCase() + prov.statusLabel.slice(1)} · v{a.version} · Updated {fmtDate(a.updated_at ?? a.created_at)}{prov.tag ? ` · ${prov.tag.toLowerCase()}` : ""}</span>
+                  <span>{prov.statusLabel.charAt(0).toUpperCase() + prov.statusLabel.slice(1)} · v{a.version} · Updated <LocalDate iso={a.updated_at ?? a.created_at}/>{prov.tag ? ` · ${prov.tag.toLowerCase()}` : ""}</span>
                   <button onClick={()=>onOpenArtifact(a)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit",whiteSpace:"nowrap"}}>Open saved version →</button>
                 </span>
               );
@@ -1452,6 +1453,13 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
                 <div style={{position:"absolute",top:0,left:0,right:0,height:2,background:`linear-gradient(90deg,transparent,${ws.color},transparent)`}}/>
                 {renderMd(msg.content, ws.color)}
               </div>
+              {msg.note && (
+                <div className="ws-chat-note" style={{display:"flex",gap:8,marginTop:10,alignItems:"flex-start"}}>
+                  <div style={{maxWidth:"78%",padding:"9px 13px",background:"var(--lc-faint)",border:"1px solid var(--lc-border)",borderRadius:"3px 14px 14px 14px",fontSize:13,color:"var(--lc-text-2)",lineHeight:1.6}}>
+                    {renderMd(msg.note)}
+                  </div>
+                </div>
+              )}
             </div>
           );
 

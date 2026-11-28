@@ -42,7 +42,7 @@ export default function ExportMenu({ content, meta, artifactType, projectId, xls
     const filename = exportFilename(meta, format);
     const res = await fetch("/api/workspace/export", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, title: meta.artifactLabel, format, filename, meta, ...(artifactType ? { type: artifactType } : {}), ...(projectId ? { projectId } : {}) }),
+      body: JSON.stringify({ content, title: meta.artifactLabel, format, filename, meta, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(artifactType ? { type: artifactType } : {}), ...(projectId ? { projectId } : {}) }),
     });
     if (!res.ok) throw new Error(String(res.status));
     saveBlob(await res.blob(), filename);

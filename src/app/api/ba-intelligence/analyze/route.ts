@@ -4,6 +4,7 @@ import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
 import { opsLog, hashUser } from "@/lib/opsLog";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { mergeNearDuplicates } from "@/lib/findingsDedup";
 import { isRateLimited } from "@/lib/rateLimit";
 
 // The five Phase 1 finding categories. Fixed set, not a lookup table — see
@@ -173,6 +174,10 @@ export async function POST(request: Request) {
       related_finding_index: f.category === "contradiction" && typeof f.related_finding_index === "number" ? f.related_finding_index : null,
     });
   }
+
+  // One analysis can return the same finding twice in slightly different words (QA-16): merge them.
+  const merged = mergeNearDuplicates(cleaned);
+  cleaned.length = 0; cleaned.push(...merged);
 
   // Generate ids up front so contradiction pairs can reference real sibling
   // ids in the same insert, without a second round trip.

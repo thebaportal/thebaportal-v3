@@ -24,7 +24,7 @@ export type Block =
 // ── Metadata ────────────────────────────────────────────────────────────────
 export function fmtLongDate(iso?: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });   // viewer's local date (Release 5)
 }
 
 // Header rows shown at the top of every export. Empty organisation / version
@@ -88,8 +88,6 @@ export function parseBlocks(content: string): Block[] {
       }
       out.push({ t: "ol", items }); continue;
     }
-    const low = t.toLowerCase();
-    if (low.includes("analysis complete") || low.includes("recommended next workstream")) { out.push({ t: "callout", text: t.replace(/\*\*/g, "") }); i++; continue; }
     if (t.startsWith("**") && t.endsWith("**") && !t.slice(2, -2).includes("**")) { out.push({ t: "strong", text: t.slice(2, -2) }); i++; continue; }
     out.push({ t: "p", text: t }); i++;
   }
