@@ -73,3 +73,18 @@ export function storiesNewerThanTesting(artifacts: A[]): StoriesAfterTesting | n
   const uncited = [...satisfiesBy.keys()].filter(id => !cited.has(id) && (!scope || (satisfiesBy.get(id) ?? []).some(r => scope.has(r)))).sort(byNumber);
   return uncited.length ? { stories: { id: stories.id, version: stories.version }, testing: { id: testing.id, version: testing.version }, uncited } : null;
 }
+
+/**
+ * What the current Testing version recorded when it was saved. Older versions (and
+ * follow-ups saved before Release 4) may have no recorded scope and/or no source
+ * connection; the app says so instead of assuming either.
+ */
+export function testingRecordState(artifacts: (A & { source_artifact_ids?: string[] | null })[]): { version: number; status: string; missingScope: boolean; missingSources: boolean } | null {
+  const current = artifacts.filter(a => a.type === "test_case" && ["draft", "in_review", "approved"].includes(a.status))
+    .sort((a, b) => (a.status === "approved" ? 1 : 0) - (b.status === "approved" ? 1 : 0) || b.version - a.version)[0];
+  if (!current) return null;
+  const scope = current.reasoning_context?.scope_ids;
+  const missingScope = !Array.isArray(scope) || scope.length === 0;
+  const missingSources = !(current.source_artifact_ids ?? []).length;
+  return missingScope || missingSources ? { version: current.version, status: current.status, missingScope, missingSources } : null;
+}

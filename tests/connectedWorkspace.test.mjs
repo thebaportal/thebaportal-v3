@@ -146,3 +146,14 @@ test("whitespace normalisation regex is /\\s+/ (backlog fix)", () => {
   const w = readFileSync(new URL("../src/lib/projects/workContext.ts", import.meta.url), "utf8");
   assert.match(w, /const norm = \(t: string\) => t\.replace\(\/\\s\+\/g, " "\)\.trim\(\);/);
 });
+
+test("an existing Testing version without a recorded scope or source is described as such, never given one", async () => {
+  const { testingRecordState } = await import("../src/lib/projects/testingIntegrity.ts");
+  const old = a("t2", "test_case", "approved", 2, TESTS);   // e.g. Testing v2 saved as a follow-up before Release 4
+  assert.deepEqual(testingRecordState([old]), { version: 2, status: "approved", missingScope: true, missingSources: true });
+  assert.deepEqual(restoreScope([old], ["FR-001", "FR-002"]), [], "no scope is invented");
+  assert.equal(testingRecordState([a("t3", "test_case", "draft", 3, TESTS, { source_artifact_ids: ["r1"], reasoning_context: { scope_ids: ["FR-001"] } }), old]), null, "the working Draft recorded both");
+  assert.deepEqual(testingRecordState([a("t1", "test_case", "approved", 1, TESTS, { source_artifact_ids: ["r1"] })]).missingScope, true);
+  const c = readFileSync(new URL("../src/app/projects/[id]/ProjectWorkspaceClient.tsx", import.meta.url), "utf8");
+  assert.match(c, /Nothing has been assumed about which requirements it covers/);
+});

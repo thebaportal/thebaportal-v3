@@ -10,7 +10,7 @@ import { computeAttention, extractItemIds, type AttentionItem } from "@/lib/proj
 import { computeImpacts, type ImpactReview } from "@/lib/projects/impact";
 import { assessGrounding, evidenceStatement, type Grounding } from "@/lib/projects/grounding";
 import { buildWorkContext, testingScopeCandidates, draftOnlyUpstream, CONTEXT_TYPE_LABEL, FINDING_CATEGORY_META, type WorkAreaId } from "@/lib/projects/workContext";
-import { checkTestingCitations, restoreScope, type CitationCheck } from "@/lib/projects/testingIntegrity";
+import { checkTestingCitations, restoreScope, testingRecordState, type CitationCheck } from "@/lib/projects/testingIntegrity";
 import ProjectHome from "./ProjectHome";
 import ImportArtifact from "./ImportArtifact";
 import ProjectContextDrawer from "./ProjectContextDrawer";
@@ -1178,8 +1178,16 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
 
   // Testing's declared scope — which approved requirements this round tests.
   // Kept on the start state: it decides what the test work is scoped to.
+  const recorded = ws.id === "testing" ? testingRecordState(artifacts) : null;
+  const recordNote = recorded && (
+    <div role="note" className="ws-testing-record" style={{fontSize:12,color:"var(--lc-text-3)",lineHeight:1.6,margin:"0 0 8px"}}>
+      Testing v{recorded.version} was saved {recorded.missingScope && recorded.missingSources ? "without a recorded scope or source connection" : recorded.missingScope ? "without a recorded scope" : "without a source connection"}
+      {recorded.missingSources ? ", so it isn't linked to a Requirements version and changes to Requirements can't be checked against it" : ""}. Nothing has been assumed about which requirements it covers. Choose the requirements for this round; the next version you save will record them.
+    </div>
+  );
   const scopePicker = ws.id === "testing" && scopeCandidateIds.length > 0 ? (
     <div style={{padding:"10px 12px",background:"var(--lc-surface)",border:"1px solid var(--lc-border)",borderRadius:9,marginBottom:14}}>
+      {recordNote}
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",marginBottom:8}}>
         <div style={{fontSize:11,fontWeight:700,color:"var(--lc-text-3)"}}>Which requirements are you testing this round?</div>
         <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
@@ -1541,6 +1549,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
           <div style={{marginBottom:8}}>
             <div className="ws-scope-summary" style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:12,color:"var(--lc-text-3)"}}>
               <span>Testing scope: {scopeCandidateIds.length ? `${scopeIds.length} of ${scopeCandidateIds.length} requirements selected` : "no approved Requirements"}</span>
+              {recorded && !showScope && <span style={{flexBasis:"100%"}}>{recordNote}</span>}
               {scopeCandidateIds.length > 0 && <button onClick={()=>setShowScope(v=>!v)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit"}}>{showScope ? "Hide" : "Change"}</button>}
             </div>
             {showScope && <div style={{marginTop:8}}>{scopePicker}</div>}
