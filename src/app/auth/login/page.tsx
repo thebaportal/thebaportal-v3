@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { siteUrl } from "@/lib/siteUrl";
+import { confirmRedirect, isEmailNotConfirmed, isUnknownAccountOtpError, waitMessage } from "@/lib/authEmail";
 
 // Exactly three compact highlights, matching the reference — do not add a fourth.
 const HIGHLIGHTS = [
@@ -48,6 +49,10 @@ function LoginForm() {
   const [magicMode,    setMagicMode]    = useState(false);
   const [magicLoading, setMagicLoading] = useState(false);
   const [magicSent,    setMagicSent]    = useState(false);
+  // An unconfirmed account (Release 2): offer to resend the confirmation link.
+  const [unconfirmed,  setUnconfirmed]  = useState(false);
+  const [resending,    setResending]    = useState(false);
+  const [resendNote,   setResendNote]   = useState("");
   const [ef, setEf] = useState(false);
   const [pf, setPf] = useState(false);
 
@@ -55,14 +60,20 @@ function LoginForm() {
     e.preventDefault();
     setLoading(true);
     setError("");
+    setUnconfirmed(false);
+    setResendNote("");
     try {
       const supabase = createClient();
       const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
       if (authError) {
+        if (isEmailNotConfirmed(authError)) {
+          setUnconfirmed(true);
+          setError("Please confirm your email address first. We sent you a confirmation link when you signed up.");
+          return;
+        }
         const msg = authError.message;
         setError(
           msg === "Invalid login credentials" ? "Wrong email or password." :
-          msg === "Email not confirmed" ? "Email not confirmed — check your inbox for the confirmation link." :
           msg || "Sign in failed. Please try again."
         );
         return;
@@ -77,19 +88,33 @@ function LoginForm() {
     }
   }
 
+  async function resendConfirmation() {
+    if (!email || resending) return;
+    setResending(true); setResendNote("");
+    const { error: resendError } = await createClient().auth.resend({
+      type: "signup", email, options: { emailRedirectTo: confirmRedirect(siteUrl(), redirectTo || "/projects") },
+    });
+    setResending(false);
+    setResendNote(resendError ? (waitMessage(resendError) ?? "We couldn't resend the email. Please try again.") : `We sent a new confirmation link to ${email}.`);
+  }
+
   async function handleMagicLink() {
     if (!email) { setError("Enter your email address first."); return; }
     setMagicLoading(true);
     setError("");
     const supabase = createClient();
+    // Existing accounts only: an address without an account never gets one created here.
     const { error: authError } = await supabase.auth.signInWithOtp({
       email,
       options: {
+        shouldCreateUser: false,
         emailRedirectTo: `${siteUrl()}/auth/callback${redirectTo ? `?next=${encodeURIComponent(redirectTo)}` : ""}`,
       },
     });
     setMagicLoading(false);
-    if (authError) { setError(authError.message); } else { setMagicSent(true); }
+    // Unknown address: same neutral confirmation as a sent link (does not reveal who has an account).
+    if (authError && !isUnknownAccountOtpError(authError)) { setError(waitMessage(authError) ?? "We couldn't send the link. Please try again."); return; }
+    setMagicSent(true);
   }
 
   const inp = (focused: boolean): React.CSSProperties => ({
@@ -118,7 +143,7 @@ function LoginForm() {
           Check your inbox
         </h2>
         <p style={{ fontSize: "13px", color: "var(--lc-text-3)", lineHeight: 1.6, margin: "0 0 16px" }}>
-          We sent a link to <strong style={{ color: "var(--lc-text-1)" }}>{email}</strong>. Click it to sign in.
+          If an account exists for <strong style={{ color: "var(--lc-text-1)" }}>{email}</strong>, we sent it a sign-in link. Click it to sign in.
         </p>
         <button onClick={() => { setMagicSent(false); setMagicMode(false); }}
           style={{ background: "none", border: "none", cursor: "pointer", color: "var(--teal)", fontSize: "13px", fontWeight: 700, fontFamily: "var(--font-display)" }}>
@@ -186,6 +211,19 @@ function LoginForm() {
           {error && (
             <div style={{ padding: "11px 14px", borderRadius: "9px", background: "var(--lc-red-bg)", border: "1px solid var(--lc-red-border)", fontSize: "13px", color: "var(--lc-red)", fontWeight: 500 }}>
               {error}
+              {unconfirmed && (
+                <div style={{ marginTop: "8px" }}>
+                  <button type="button" onClick={resendConfirmation} disabled={resending}
+                    style={{ background: "none", border: "none", padding: 0, color: "var(--lc-red)", fontWeight: 700, textDecoration: "underline", cursor: resending ? "not-allowed" : "pointer", font: "inherit" }}>
+                    {resending ? "Sending..." : "Resend confirmation email"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {resendNote && (
+            <div role="status" style={{ padding: "10px 13px", borderRadius: "9px", background: "var(--lc-teal-bg)", border: "1px solid var(--lc-teal-border)", fontSize: "13px", color: "var(--teal)" }}>
+              {resendNote}
             </div>
           )}
 

@@ -1,5 +1,14 @@
 import { NextResponse } from "next/server";
-import * as https from "https";
+import { createClient } from "@supabase/supabase-js";
+import { siteUrl } from "@/lib/siteUrl";
+import { confirmRedirect, signUpOutcome } from "@/lib/authEmail";
+import { opsLog } from "@/lib/opsLog";
+
+// Sign-up creates an UNCONFIRMED account and Supabase emails the confirmation link;
+// the workspace opens only after that link is clicked. This route deliberately uses
+// the public (anon) key: it cannot create a pre-confirmed account, so calling it
+// directly is no way around verification. (It used the service key with
+// auto-confirmation before Release 2.)
 
 function validateFullName(name: string): string {
   const trimmed = name.trim().replace(/\s+/g, " ");
@@ -16,71 +25,50 @@ function toTitleCase(str: string) {
     .split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
 }
 
-function supabaseAdminRequest(path: string, method: string, body: object): Promise<{ status: number; data: Record<string, unknown> }> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify(body);
-    const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL! + path);
-    const options: https.RequestOptions = {
-      hostname: url.hostname,
-      port: 443,
-      path: url.pathname + url.search,
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "apikey": process.env.SUPABASE_SERVICE_ROLE_KEY!,
-        "Authorization": `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY!}`,
-        "Content-Length": Buffer.byteLength(payload),
-      },
-    };
-    const req = https.request(options, (res) => {
-      let raw = "";
-      res.on("data", chunk => { raw += chunk; });
-      res.on("end", () => {
-        try { resolve({ status: res.statusCode ?? 0, data: JSON.parse(raw) }); }
-        catch { resolve({ status: res.statusCode ?? 0, data: { raw } }); }
-      });
-    });
-    req.on("error", reject);
-    req.write(payload);
-    req.end();
-  });
-}
-
 export async function POST(req: Request) {
   try {
     const { email, password, fullName } = await req.json();
 
-    // Full name is no longer collected at signup — it's optional here too, so
-    // any caller that does send one (or a future one) still gets validated,
-    // but its absence never blocks account creation. profiles.full_name has
-    // no NOT NULL constraint and handle_new_user() reads it via ->>'full_name',
-    // which is just NULL when the key is absent — see supabase/sync_profile_names.sql.
+    // Full name is optional (no longer collected at sign-up); validated only when sent.
     const trimmedName = String(fullName ?? "").trim();
     if (trimmedName) {
       const nameErr = validateFullName(trimmedName);
       if (nameErr) return NextResponse.json({ error: nameErr, field: "name" }, { status: 400 });
     }
-    if (!email || !email.includes("@")) return NextResponse.json({ error: "Please enter a valid email address", field: "email" }, { status: 400 });
+    if (!email || typeof email !== "string" || !email.includes("@")) return NextResponse.json({ error: "Please enter a valid email address", field: "email" }, { status: 400 });
     if (!password || String(password).length < 8) return NextResponse.json({ error: "Password must be at least 8 characters", field: "password" }, { status: 400 });
 
-    const { status, data } = await supabaseAdminRequest("/auth/v1/admin/users", "POST", {
+    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await supabase.auth.signUp({
       email: email.toLowerCase().trim(),
       password: String(password),
-      email_confirm: true,
-      ...(trimmedName ? { user_metadata: { full_name: toTitleCase(trimmedName) } } : {}),
+      options: {
+        emailRedirectTo: confirmRedirect(siteUrl()),
+        ...(trimmedName ? { data: { full_name: toTitleCase(trimmedName) } } : {}),
+      },
     });
 
-    if (status === 422 || (data.msg && String(data.msg).toLowerCase().includes("already"))) {
-      return NextResponse.json({ error: "An account with this email already exists. Please sign in instead.", field: "email" }, { status: 409 });
+    const outcome = signUpOutcome(data, error);
+    switch (outcome) {
+      case "confirmation_sent":
+        opsLog("info", "auth.signup", { route: "auth/signup", outcome });
+        return NextResponse.json({ status: "confirmation_sent" });
+      case "exists":
+        return NextResponse.json({ error: "An account with this email already exists. Please sign in instead.", field: "email" }, { status: 409 });
+      case "rate_limited":
+        return NextResponse.json({ error: "Too many sign-up emails requested. Please wait a minute and try again." }, { status: 429 });
+      case "confirm_email_disabled":
+        // Supabase returned a session: "Confirm email" is OFF, so verification is being bypassed.
+        opsLog("error", "auth.signup", { route: "auth/signup", outcome, reason: "supabase_confirm_email_off" });
+        return NextResponse.json({ status: "confirmation_sent" });
+      default:
+        opsLog("error", "auth.signup", { route: "auth/signup", outcome: "error", error: error?.code ?? "unknown", status: error?.status });
+        return NextResponse.json({ error: "We couldn't create your account. Please try again." }, { status: 400 });
     }
-    if (status !== 200 && status !== 201) {
-      const msg = (data.msg || data.message || data.error || "Signup failed") as string;
-      return NextResponse.json({ error: msg }, { status: 400 });
-    }
-
-    return NextResponse.json({ ok: true });
   } catch (err) {
-    console.error("Signup API error:", err);
+    opsLog("error", "auth.signup", { route: "auth/signup", outcome: "exception", error: err instanceof Error ? err.name : "Error" });
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

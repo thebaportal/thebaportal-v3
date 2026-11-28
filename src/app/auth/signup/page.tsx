@@ -2,8 +2,10 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { siteUrl } from "@/lib/siteUrl";
+import { confirmRedirect, waitMessage } from "@/lib/authEmail";
 
 // Exactly three benefits, matching the reference — do not add a fourth.
 const BENEFITS = [
@@ -44,10 +46,14 @@ function CheckDot({ met }: { met: boolean }) {
 }
 
 function SignupForm() {
-  const router      = useRouter();
   const searchParams = useSearchParams();
   const redirectTo  = searchParams.get("redirectTo") || "";
 
+  // After sign-up the account exists but is unconfirmed: the workspace opens from the
+  // confirmation link in the email (Release 2), never directly from this form.
+  const [sentTo,      setSentTo]      = useState<string | null>(null);
+  const [resending,   setResending]   = useState(false);
+  const [resendNote,  setResendNote]  = useState("");
   const [email,      setEmail]      = useState("");
   const [password,   setPassword]   = useState("");
   const [error,      setError]      = useState("");
@@ -69,34 +75,71 @@ function SignupForm() {
     setLoading(true);
     setError("");
     try {
-      // Create confirmed account server-side — no email confirmation required
+      // Creates an unconfirmed account; Supabase emails the confirmation link.
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        if (json.field === "email") setError(json.error);
-        else setError(json.error || "Something went wrong. Please try again.");
+        setError(json.error || "Something went wrong. Please try again.");
         return;
       }
-
-      // Account created — sign in immediately
-      const supabase = createClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(), password,
-      });
-      if (signInError) { setError(signInError.message); return; }
-
-      router.refresh();
-      router.push(redirectTo || "/projects");
+      setPassword("");
+      setSentTo(email.trim().toLowerCase());
     } catch {
       setError("Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function resendConfirmation() {
+    if (!sentTo || resending) return;
+    setResending(true); setResendNote("");
+    const { error: resendError } = await createClient().auth.resend({
+      type: "signup", email: sentTo, options: { emailRedirectTo: confirmRedirect(siteUrl(), redirectTo || "/projects") },
+    });
+    setResending(false);
+    setResendNote(resendError ? (waitMessage(resendError) ?? "We couldn't resend the email. Please try again.") : "Sent again. Check your inbox and spam folder.");
+  }
+
+  if (sentTo) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        <div>
+          <h1 style={{ fontFamily: "var(--font-display)", fontSize: "30px", fontWeight: 800, letterSpacing: "-0.03em", color: "var(--lc-text-1)", margin: "0 0 8px", lineHeight: 1.15 }}>
+            Check your email.
+          </h1>
+          <p style={{ fontSize: "13.5px", color: "var(--lc-text-3)", margin: 0, lineHeight: 1.6 }}>
+            We sent a confirmation link to <strong style={{ color: "var(--lc-text-1)" }}>{sentTo}</strong>. Click it to confirm your address and open your workspace.
+          </p>
+        </div>
+        <p style={{ fontSize: "12.5px", color: "var(--lc-text-4)", margin: 0, lineHeight: 1.6 }}>
+          Can&apos;t find it? Check your spam folder. The link can be used once.
+        </p>
+        {resendNote && (
+          <div role="status" style={{ padding: "10px 13px", borderRadius: "9px", background: "var(--lc-teal-bg)", border: "1px solid var(--lc-teal-border)", fontSize: "13px", color: "var(--teal)" }}>
+            {resendNote}
+          </div>
+        )}
+        <button type="button" onClick={resendConfirmation} disabled={resending}
+          style={{ width: "100%", padding: "13px", borderRadius: "10px", border: "1px solid var(--teal)", background: "transparent", color: "var(--teal)", fontSize: "14px", fontWeight: 700, fontFamily: "var(--font-display)", cursor: resending ? "not-allowed" : "pointer" }}>
+          {resending ? "Sending..." : "Resend confirmation email"}
+        </button>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", fontSize: "13px" }}>
+          <button type="button" onClick={() => { setSentTo(null); setResendNote(""); setError(""); }}
+            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--teal)", fontWeight: 700, fontFamily: "var(--font-display)", fontSize: "13px" }}>
+            Use a different email
+          </button>
+          <Link href={`/auth/login${redirectTo ? `?redirectTo=${encodeURIComponent(redirectTo)}` : ""}`} style={{ color: "var(--teal)", fontWeight: 700, textDecoration: "none", fontFamily: "var(--font-display)" }}>
+            Already confirmed? Sign in
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   const inp = (focused: boolean, hasError = false): React.CSSProperties => ({
