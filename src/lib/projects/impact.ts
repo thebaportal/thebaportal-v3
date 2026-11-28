@@ -15,13 +15,16 @@
 //   reviewed    an impact_reviews row for the exact (affected version, superseded
 //               source, current source) suppresses that change; a later Approved
 //               source version is a different change and raises a fresh impact
-//   coverage    work with no recorded sources is "connection information
-//               unavailable" — never reported as unaffected
+//   coverage    work with no recorded sources is never reported as unaffected:
+//               "connection information unavailable" when approved upstream work
+//               exists (or existed) or the work was imported; "no approved upstream"
+//               when nothing it builds on has ever been approved (the connection
+//               could not exist). Work nothing feeds (Problem Analysis) is never listed.
 //
 // Pure and framework-free (like workContext.ts) so it runs unchanged in the
 // browser, in the API's server-side re-check, and under `node --test`.
 
-import { requirementIds, extractRequirementItems, CONTEXT_TYPE_LABEL } from "./workContext.ts";
+import { requirementIds, extractRequirementItems, upstreamTypes, CONTEXT_TYPE_LABEL } from "./workContext.ts";
 
 export interface ImpactArtifact {
   id: string; type: string; status: string; version: number; content: string; title?: string | null;
@@ -49,7 +52,8 @@ export interface ImpactItem {
 }
 export interface ImpactSummary {
   items: ImpactItem[];
-  unavailable: { key: string; label: string; imported: boolean }[];
+  unavailable: { key: string; label: string; imported: boolean }[];   // genuinely unknown connections
+  noApprovedUpstream: { key: string; label: string }[];              // nothing it builds on was ever approved
   connectedCount: number;                                    // current work lineages that record any source
 }
 
@@ -95,13 +99,18 @@ export function computeImpacts(artifacts: ImpactArtifact[], reviews: ImpactRevie
     lineages.set(lineageKey(a), l);
   }
 
-  const items: ImpactItem[] = [], unavailable: ImpactSummary["unavailable"] = [];
+  const items: ImpactItem[] = [], unavailable: ImpactSummary["unavailable"] = [], noApprovedUpstream: ImpactSummary["noApprovedUpstream"] = [];
   let connectedCount = 0;
   for (const [key, l] of lineages) {
     const versions = [l.approved, l.draft].filter((v): v is ImpactArtifact => !!v);
     const head = l.draft ?? l.approved!;
     if (!versions.some(v => (v.source_artifact_ids ?? []).length)) {
-      unavailable.push({ key, label: labelOf(head), imported: versions.some(v => v.reasoning_context?.origin === "imported") });
+      const ups = upstreamTypes(head.type);
+      if (!ups.length) continue;   // nothing feeds it (Problem Analysis): nothing to check, never flagged
+      const imported = versions.some(v => v.reasoning_context?.origin === "imported");
+      const everApproved = artifacts.some(x => ups.includes(x.type) && (x.status === "approved" || x.status === "superseded"));
+      if (imported || everApproved) unavailable.push({ key, label: labelOf(head), imported });
+      else noApprovedUpstream.push({ key, label: labelOf(head) });
       continue;
     }
     connectedCount++;
@@ -134,7 +143,8 @@ export function computeImpacts(artifacts: ImpactArtifact[], reviews: ImpactRevie
   }
   items.sort((a, b) => a.label.localeCompare(b.label));
   unavailable.sort((a, b) => a.label.localeCompare(b.label));
-  return { items, unavailable, connectedCount };
+  noApprovedUpstream.sort((a, b) => a.label.localeCompare(b.label));
+  return { items, unavailable, noApprovedUpstream, connectedCount };
 }
 
 /** The source transitions an item's changes represent, deduplicated: "Requirements v2 → v3". */

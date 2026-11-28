@@ -9,7 +9,7 @@
 // reuses the exact same coverage logic as the in-app RTM panel (src/lib/rtm.ts).
 
 import ExcelJS from "exceljs";
-import { buildRTM, type RTMArtifact } from "./rtm";
+import { buildRTMView, type RTMArtifact } from "./rtm";
 
 // ── Shared styling ──────────────────────────────────────────────────────────
 
@@ -277,7 +277,7 @@ export function parseTestCases(content: string): TestCaseRow[] {
 
 export async function buildTestingWorkbook(content: string, rtmArtifacts: RTMArtifact[]): Promise<ExcelJS.Buffer> {
   const rows = parseTestCases(content);
-  const rtmRows = buildRTM(rtmArtifacts);
+  const view = buildRTMView(rtmArtifacts);
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "The BA Portal";
@@ -301,18 +301,27 @@ export async function buildTestingWorkbook(content: string, rtmArtifacts: RTMArt
   styleDataRows(ws1, { zebra: true });
   colorizeColumn(ws1, "priority", PRIORITY_COLOR);
 
+  // Same meaning as the in-app RTM (src/lib/rtm.ts buildRTMView): "Covered" is direct
+  // coverage only; a story whose requirement is tested is "Indirect only", never "Covered".
   const ws2 = wb.addWorksheet("Traceability Matrix");
   ws2.columns = [
-    { header: "Requirement / Story ID", key: "id", width: 22 },
-    { header: "Covered By", key: "coveredBy", width: 32 },
+    { header: "Item ID", key: "id", width: 14 },
+    { header: "Item Type", key: "kind", width: 14 },
+    { header: "Covered By (direct)", key: "coveredBy", width: 28 },
     { header: "Status", key: "status", width: 16 },
+    { header: "Indirect (via requirement)", key: "indirect", width: 40 },
   ];
-  rtmRows.forEach(r => ws2.addRow({
-    id: r.id, coveredBy: r.coveredBy.join(", "), status: r.coveredBy.length > 0 ? "Covered" : "Not covered",
+  view.requirements.forEach(r => ws2.addRow({
+    id: r.id, kind: "Requirement", coveredBy: r.coveredBy.join(", "), status: r.coveredBy.length > 0 ? "Covered" : "Not covered", indirect: "",
+  }));
+  view.stories.forEach(x => ws2.addRow({
+    id: x.id, kind: "User Story", coveredBy: x.coveredBy.join(", "),
+    status: x.coveredBy.length > 0 ? "Covered" : x.indirect.length ? "Indirect only" : "Not covered",
+    indirect: x.indirect.map(i => `via ${i.via} → ${i.tests.join(", ")}`).join("; "),
   }));
   styleHeaderAndFreeze(ws2);
   styleDataRows(ws2, { zebra: true });
-  colorizeColumn(ws2, "status", { COVERED: "FF3B6E52", "NOT COVERED": "FFB3261E" });
+  colorizeColumn(ws2, "status", { COVERED: "FF3B6E52", "NOT COVERED": "FFB3261E", "INDIRECT ONLY": "FF8A6D1F" });
 
   return wb.xlsx.writeBuffer();
 }

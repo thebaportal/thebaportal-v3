@@ -42,6 +42,7 @@ interface Props {
   wsStatusLabel: (artifactType: string, artifacts: Artifact[]) => { label: string; color: string };
   onSelectWs: (wsId: string) => void;
   onOpenIntelligence: () => void;
+  onOpenCoverage?: () => void;   // coverage items open traceability (Pro) or Testing
   onNoteAdded?: (note: { id: string; source_label: string; source_text: string; created_at: string }) => void;
 }
 
@@ -133,7 +134,7 @@ function PhStyles() {
 
 export default function ProjectHome({
   project, artifacts, decisions, attentionItems, impacts, workstreams,
-  methodologyLabel, wsStatusLabel, onSelectWs, onOpenIntelligence, onNoteAdded,
+  methodologyLabel, wsStatusLabel, onSelectWs, onOpenIntelligence, onOpenCoverage, onNoteAdded,
   onOpenVersion, onRevise, onImpactsReviewed,
 }: Props) {
   const hasAnyWork = artifacts.length > 0;
@@ -189,7 +190,7 @@ export default function ProjectHome({
             {its.map(it => (
               <div key={it.id} style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 14px", padding: "4px 0" }}>
                 <span style={{ fontSize: 13, color: "var(--lc-text-2)", lineHeight: 1.55 }}>{it.text}</span>
-                <button onClick={it.category === "possible_impact" ? () => setShowImpacts(true) : onOpenIntelligence} className="ph-link-btn">{it.actionLabel} →</button>
+                <button onClick={it.category === "possible_impact" ? () => setShowImpacts(true) : it.category === "coverage_gap" && onOpenCoverage ? onOpenCoverage : onOpenIntelligence} className="ph-link-btn">{it.actionLabel} →</button>
               </div>
             ))}
           </div>
@@ -240,6 +241,13 @@ export default function ProjectHome({
         {hasAnyWork && impacts.unavailable.length > 0 && impacts.items.length === 0 && (
           <div className="ph-quiet-signal" style={{ marginTop: -8 }}>
             Connection information unavailable for {impacts.unavailable.length} work item{impacts.unavailable.length === 1 ? "" : "s"}, so changes elsewhere can&apos;t be checked for {impacts.unavailable.length === 1 ? "it" : "them"}.{" "}
+            <button onClick={() => setShowImpacts(true)} className="ph-link-btn">Details →</button>
+          </div>
+        )}
+        {/* Nothing these items build on has been approved: say how work connects, not that something is missing. */}
+        {hasAnyWork && impacts.unavailable.length === 0 && impacts.noApprovedUpstream.length > 0 && impacts.items.length === 0 && (
+          <div className="ph-quiet-signal" style={{ marginTop: -8 }}>
+            Only approved work is shared between areas. {impacts.noApprovedUpstream.length} work item{impacts.noApprovedUpstream.length === 1 ? " builds" : "s build"} on work that hasn&apos;t been approved yet.{" "}
             <button onClick={() => setShowImpacts(true)} className="ph-link-btn">Details →</button>
           </div>
         )}

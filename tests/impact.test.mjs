@@ -84,8 +84,10 @@ test("work with no recorded sources is 'connection information unavailable', nev
   const labels = r.unavailable.map(u => u.label);
   assert.ok(labels.includes("User Stories") && labels.includes("Stakeholder Analysis"));
   assert.equal(r.unavailable.find(u => u.label === "Stakeholder Analysis").imported, true);
-  // the source lineages themselves have no recorded sources either
-  assert.ok(labels.includes("Requirements") && labels.includes("Problem Analysis"));
+  // Requirements has approved upstream (Problem Analysis) but recorded none → unknown;
+  // Problem Analysis has nothing upstream → never listed (Release 4, QA-05/QA-16)
+  assert.ok(labels.includes("Requirements") && !labels.includes("Problem Analysis"));
+  assert.deepEqual(r.noApprovedUpstream, []);
   assert.equal(r.connectedCount, 0);
 });
 

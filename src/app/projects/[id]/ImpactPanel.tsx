@@ -162,6 +162,17 @@ export default function ImpactPanel(props: Props) {
               </div>
             </div>
           )}
+          {impacts.noApprovedUpstream.length > 0 && (
+            <div style={{ marginTop: 18 }}>
+              <div style={{ ...mono, marginBottom: 6 }}>Not connected yet</div>
+              <p style={{ fontSize: 12.5, color: "var(--lc-text-3)", lineHeight: 1.6, margin: "0 0 6px" }}>
+                Nothing {impacts.noApprovedUpstream.length === 1 ? "this work item builds" : "these work items build"} on has been approved yet, so there is nothing to check. Only approved work is shared between areas: approve the work {impacts.noApprovedUpstream.length === 1 ? "it builds" : "they build"} on, and new versions will be connected to it.
+              </p>
+              <div style={{ fontSize: 12.5, color: "var(--lc-text-2)" }}>
+                {impacts.noApprovedUpstream.map(u => u.label).join(" · ")}
+              </div>
+            </div>
+          )}
         </div>
       </div>
       <style>{`

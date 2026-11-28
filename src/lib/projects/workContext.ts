@@ -177,8 +177,15 @@ export const AREA_ARTIFACT_TYPE: Record<WorkAreaId, string | null> = {
   "problem-analysis": "problem_analysis", "stakeholder-analysis": "stakeholder_analysis", "requirements": "requirements",
   "process-analysis": "process_map", "user-stories": "user_stories", "business-case": "brd", "testing": "test_case",
 };
+/** The upstream artifact types a saved artifact of this type draws on ([] = nothing feeds it, e.g. Problem Analysis). */
+export function upstreamTypes(type: string): string[] {
+  if (type === "test_case") return ["requirements", "user_stories"];
+  if (type === "decision_lab_output") return WORK_CONTEXT["decision-lab"].artifactTypes;
+  const area = (Object.keys(AREA_ARTIFACT_TYPE) as WorkAreaId[]).find(k => AREA_ARTIFACT_TYPE[k] === type);
+  return area ? WORK_CONTEXT[area].artifactTypes : [];
+}
 const INACTIVE = ["approved", "superseded", "archived"];
-const norm = (t: string) => t.replace(/s+/g, " ").trim();
+const norm = (t: string) => t.replace(/\s+/g, " ").trim();
 
 const latestApproved = (artifacts: CtxArtifact[], type: string) =>
   artifacts.filter(a => a.type === type && a.status === "approved").sort((a, b) => b.version - a.version)[0];
@@ -344,6 +351,23 @@ ${draft.content}`,
     });
   }
   return parts;
+}
+
+/**
+ * Upstream work this area would use that exists only as a working Draft (QA-05).
+ * Only approved work is shared between areas; this names what is waiting for
+ * approval so the BA knows why it is not in use. Testing reads Requirements (and,
+ * through its scope, User Stories).
+ */
+export function draftOnlyUpstream(area: WorkAreaId, artifacts: CtxArtifact[]): { id: string; type: string; label: string; version: number }[] {
+  const types = area === "testing" ? ["requirements", "user_stories"] : WORK_CONTEXT[area]?.artifactTypes ?? [];
+  const out: { id: string; type: string; label: string; version: number }[] = [];
+  for (const type of types) {
+    if (latestApproved(artifacts, type)) continue;
+    const draft = artifacts.filter(a => a.type === type && (a.status === "draft" || a.status === "in_review")).sort((a, b) => b.version - a.version)[0];
+    if (draft) out.push({ id: draft.id, type, label: CONTEXT_TYPE_LABEL[type] ?? type, version: draft.version });
+  }
+  return out;
 }
 
 /** Testing scope: requirement ids offered by the picker (latest approved Requirements only). */

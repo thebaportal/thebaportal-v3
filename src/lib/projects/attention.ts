@@ -18,8 +18,9 @@
 // Requirement that merely exists in the project. That is the scope-aware
 // principle this file exists to enforce, not a placeholder for a future rule.
 
-import { extractItemIds, parseTestCaseCoverage } from "@/lib/rtm";
-import type { ImpactSummary } from "@/lib/projects/impact";
+import { extractItemIds, parseTestCaseCoverage } from "../rtm.ts";
+import type { ImpactSummary } from "./impact.ts";
+import { storiesNewerThanTesting } from "./testingIntegrity.ts";
 
 export type AttentionCategory = "coverage_gap" | "possible_impact" | "unresolved_issue";
 export type AttentionSeverity = "material" | "noncritical";
@@ -37,6 +38,8 @@ interface AttentionArtifact {
   id: string;
   type: string;
   status: string;
+  version?: number;
+  created_at?: string;
   content?: string;
   reasoning_context?: { scope_ids?: string[] } | null;
 }
@@ -103,6 +106,22 @@ export function computeAttention(
         actionLabel: "Review coverage",
       });
     }
+  }
+
+  // User Stories approved after the approved Testing, with stories no test case names
+  // (QA-06). Their requirements may be tested (indirect coverage); this says the stories
+  // themselves are not, without counting indirect coverage as covered.
+  const newer = storiesNewerThanTesting(artifacts.map(a => ({ ...a, version: a.version ?? 0, content: a.content ?? "" })));
+  if (newer) {
+    const n = newer.uncited.length;
+    items.push({
+      id: `stories-after-testing-${newer.testing.id}`,
+      category: "coverage_gap",
+      categoryLabel: "Coverage gaps",
+      text: `User Stories v${newer.stories.version} is newer than the approved Testing v${newer.testing.version}: ${n} ${n === 1 ? "story has" : "stories have"} no test case that names ${n === 1 ? "it" : "them"} (${newer.uncited.length > 8 ? newer.uncited.slice(0, 8).join(", ") + ", …" : newer.uncited.join(", ")}).`,
+      severity: "material",
+      actionLabel: "Review traceability",
+    });
   }
 
   return items;

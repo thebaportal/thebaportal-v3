@@ -5,16 +5,17 @@ import { useRouter } from "next/navigation";
 import AppSidebar from "@/components/AppSidebar";
 import ProjectNavBar from "@/components/ProjectNavBar";
 import DocumentViewer from "@/components/DocumentViewer";
-import { buildRTM } from "@/lib/rtm";
+import { buildRTMView } from "@/lib/rtm";
 import { computeAttention, extractItemIds, type AttentionItem } from "@/lib/projects/attention";
 import { computeImpacts, type ImpactReview } from "@/lib/projects/impact";
 import { assessGrounding, evidenceStatement, type Grounding } from "@/lib/projects/grounding";
-import { buildWorkContext, testingScopeCandidates, CONTEXT_TYPE_LABEL, FINDING_CATEGORY_META, type WorkAreaId } from "@/lib/projects/workContext";
+import { buildWorkContext, testingScopeCandidates, draftOnlyUpstream, CONTEXT_TYPE_LABEL, FINDING_CATEGORY_META, type WorkAreaId } from "@/lib/projects/workContext";
+import { checkTestingCitations, restoreScope, type CitationCheck } from "@/lib/projects/testingIntegrity";
 import ProjectHome from "./ProjectHome";
 import ImportArtifact from "./ImportArtifact";
 import ProjectContextDrawer from "./ProjectContextDrawer";
 import ExportMenu from "@/components/ExportMenu";
-import { copyArtifact, type ExportMeta } from "@/lib/exportDoc";
+import { copyArtifact, exportFilename, saveBlob, type ExportMeta } from "@/lib/exportDoc";
 import { mutateArtifact, mutationFailureText, type ArtifactIntent, type ArtifactMutationResult } from "@/lib/projects/artifactLifecycle";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -499,26 +500,65 @@ export function ArtifactViewer({artifact,projectId,exportContext,onStatusChange,
 }
 
 // ── RTM panel ────────────────────────────────────────────────────────────────
-function RTMPanel({artifacts, onClose, onGoToRequirements}: {artifacts: Artifact[]; onClose: () => void; onGoToRequirements: () => void}) {
-  const rows = buildRTM(artifacts);
-  const covered = rows.filter(r => r.coveredBy.length > 0).length;
+// Requirements and User Stories are separate sections with separate counts.
+// "Covered" is DIRECT coverage only (an approved test case's Covers line names the
+// item). A story whose requirement is tested shows a neutral "indirect" line and is
+// never counted as covered (src/lib/rtm.ts buildRTMView, shared with the Excel export).
+function RTMPanel({artifacts, exportContext, projectId, onClose, onGoToRequirements}: {artifacts: Artifact[]; exportContext: ExportContext; projectId: string; onClose: () => void; onGoToRequirements: () => void}) {
+  const view = buildRTMView(artifacts);
+  const c = view.counts;
+  const empty = c.requirements + c.stories === 0;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const testing = artifacts.filter(a => a.type === "test_case" && a.status === "approved").sort((a, b) => b.version - a.version)[0];
+  async function exportXlsx() {
+    setBusy(true); setError("");
+    // The existing Testing Excel workbook: its Traceability Matrix sheet is this view.
+    const meta: ExportMeta = testing ? artifactExportMeta(testing, exportContext)
+      : { projectName: exportContext.projectName, organization: exportContext.organization ?? null, artifactLabel: "Traceability Matrix", status: "Approved" };
+    const filename = exportFilename({ ...meta, artifactLabel: "Traceability Matrix" }, "xlsx");
+    try {
+      const res = await fetch("/api/workspace/export", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: testing?.content ?? "No approved Test Cases yet.", title: "Traceability Matrix", format: "xlsx", type: "test_case", projectId, filename, meta }) });
+      if (!res.ok) throw new Error(String(res.status));
+      saveBlob(await res.blob(), filename);
+    } catch { setError("Export failed — please try again."); }
+    finally { setBusy(false); }
+  }
+  const th: React.CSSProperties = {textAlign:"left",padding:"9px 13px",borderBottom:"2px solid var(--lc-border)",fontWeight:700,color:"var(--lc-text-1)",fontSize:11.5};
+  const td: React.CSSProperties = {padding:"8px 13px",verticalAlign:"top"};
+  const idCell: React.CSSProperties = {...td,color:"var(--lc-text-1)",fontFamily:"var(--font-mono)",fontWeight:600,whiteSpace:"nowrap"};
+  const sectionHead = (title: string, count: string) => (
+    <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:12,flexWrap:"wrap",margin:"0 0 8px"}}>
+      <h3 style={{fontFamily:"var(--font-display)",fontSize:14,fontWeight:700,color:"var(--lc-text-1)",margin:0}}>{title}</h3>
+      <span className="rtm-count" style={{fontFamily:"var(--font-mono)",fontSize:11,color:"var(--lc-text-3)"}}>{count}</span>
+    </div>
+  );
+  const table = (head: React.ReactNode, body: React.ReactNode) => (
+    <div style={{overflowX:"auto",borderRadius:8,border:"1px solid var(--lc-border)",marginBottom:22}}>
+      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr style={{background:"var(--lc-surface)"}}>{head}</tr></thead><tbody>{body}</tbody></table>
+    </div>
+  );
 
   return (
     <div style={{display:"flex",flexDirection:"column",height:"100%"}}>
-      <header style={{padding:"16px 24px",borderBottom:"1px solid var(--lc-border)",display:"flex",alignItems:"center",gap:14,flexShrink:0}}>
+      <header style={{padding:"16px 24px",borderBottom:"1px solid var(--lc-border)",display:"flex",alignItems:"center",gap:14,flexShrink:0,flexWrap:"wrap"}}>
         <button onClick={onClose} style={{display:"flex",alignItems:"center",gap:5,fontSize:13,color:"var(--lc-text-3)",background:"none",border:"none",cursor:"pointer",padding:0}}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M19 12H5M12 5l-7 7 7 7"/></svg> Back
         </button>
         <div style={{width:1,height:16,background:"var(--lc-border)"}}/>
         <span style={{fontFamily:"var(--font-display)",fontSize:14,fontWeight:700,color:"var(--lc-text-1)",flex:1}}>Requirements Traceability Matrix</span>
-        {rows.length > 0 && <span style={{fontFamily:"var(--font-mono)",fontSize:11,color:"var(--lc-text-3)"}}>{covered} of {rows.length} covered</span>}
+        {error && <span role="alert" style={{fontSize:11.5,color:"var(--lc-red)"}}>{error}</span>}
+        {!empty && (
+          <button onClick={exportXlsx} disabled={busy} style={{display:"flex",alignItems:"center",gap:6,padding:"6px 12px",borderRadius:7,background:"var(--lc-surface)",border:"1px solid var(--lc-border)",cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--lc-text-2)",fontFamily:"inherit",opacity:busy?.6:1}}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            {busy ? "Exporting…" : "Export (.xlsx)"}
+          </button>
+        )}
       </header>
       <div style={{flex:1,overflowY:"auto",padding:"24px"}}>
-        {rows.length === 0 ? (
+        {empty ? (
           <div style={{maxWidth:420}}>
-            <div style={{width:32,height:32,borderRadius:8,background:"var(--lc-faint)",border:"1px solid var(--lc-border)",display:"flex",alignItems:"center",justifyContent:"center",marginBottom:12}}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--lc-text-3)" strokeWidth="2" strokeLinecap="round"><path d="M9 17H7a2 2 0 01-2-2V5a2 2 0 012-2h6l4 4v8a2 2 0 01-2 2h-2M9 12h6M9 16h3"/></svg>
-            </div>
             <p style={{fontSize:13,color:"var(--lc-text-3)",lineHeight:1.6,margin:"0 0 14px"}}>
               No approved Requirements or User Stories yet. Approve one, then generate Test Cases, to see traceability here.
             </p>
@@ -527,25 +567,40 @@ function RTMPanel({artifacts, onClose, onGoToRequirements}: {artifacts: Artifact
             </button>
           </div>
         ) : (
-          <div style={{overflowX:"auto",borderRadius:8,border:"1px solid var(--lc-border)",overflow:"hidden"}}>
-            <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
-              <thead>
-                <tr style={{background:"var(--lc-surface)"}}>
-                  <th style={{textAlign:"left",padding:"9px 13px",borderBottom:"2px solid var(--lc-border)",fontWeight:700,color:"var(--lc-text-1)",fontSize:11.5}}>Requirement / Story</th>
-                  <th style={{textAlign:"left",padding:"9px 13px",borderBottom:"2px solid var(--lc-border)",fontWeight:700,color:"var(--lc-text-1)",fontSize:11.5}}>Covered by</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(r => (
+          <div style={{maxWidth:900}}>
+            <p style={{fontSize:12.5,color:"var(--lc-text-3)",lineHeight:1.6,margin:"0 0 18px"}}>
+              Built from approved work only. An item is covered when an approved test case names it on its Covers line.
+            </p>
+            {c.requirements > 0 && <>
+              {sectionHead("Requirements", `${c.requirementsCovered} of ${c.requirements} covered`)}
+              {table(<><th style={th}>Requirement</th><th style={th}>Covered by</th></>,
+                view.requirements.map(r => (
                   <tr key={r.id} style={{borderBottom:"1px solid var(--lc-border)"}}>
-                    <td style={{padding:"8px 13px",color:"var(--lc-text-1)",fontFamily:"var(--font-mono)",fontWeight:600}}>{r.id}</td>
-                    <td style={{padding:"8px 13px",color:r.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>
-                      {r.coveredBy.length ? r.coveredBy.join(", ") : "Not covered"}
+                    <td style={idCell}>{r.id}</td>
+                    <td style={{...td,color:r.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>{r.coveredBy.length ? r.coveredBy.join(", ") : "Not covered"}</td>
+                  </tr>
+                )))}
+            </>}
+            {c.stories > 0 && <>
+              {sectionHead("User Stories", `${c.storiesDirect} of ${c.stories} covered directly${c.storiesIndirectOnly ? ` · ${c.storiesIndirectOnly} indirectly only` : ""}`)}
+              {table(<><th style={th}>Story</th><th style={th}>Covered by (direct)</th></>,
+                view.stories.map(st => (
+                  <tr key={st.id} style={{borderBottom:"1px solid var(--lc-border)"}}>
+                    <td style={idCell}>{st.id}</td>
+                    <td style={td}>
+                      <div style={{color:st.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>{st.coveredBy.length ? st.coveredBy.join(", ") : "Not covered directly"}</div>
+                      {st.indirect.map(i => (
+                        <div key={i.via} style={{marginTop:3,fontSize:12,color:"var(--lc-text-3)"}}>Indirect: via {i.via} → {i.tests.join(", ")}</div>
+                      ))}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                )))}
+              {c.storiesDirect < c.stories && (
+                <p style={{fontSize:12.5,color:"var(--lc-text-3)",lineHeight:1.6,margin:"-10px 0 0"}}>
+                  To cover a story directly, revise Testing so its test cases name the story ID (for example &quot;Covers: US-001&quot;), then approve it. Indirect coverage is shown for information and is not counted as covered.
+                </p>
+              )}
+            </>}
           </div>
         )}
       </div>
@@ -678,6 +733,14 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
   // yet) or instead of a reply (the request failed). Never saved to the conversation.
   const [requestNotice, setRequestNotice] = useState<{kind:"grounding"; task:string} | {kind:"error"; text:string} | null>(null);
   const [scopeIds, setScopeIds]         = useState<string[]>([]);
+  // Testing scope integrity (Release 4): the scope is restored from the latest Testing
+  // version until the BA changes it; a reply citing requirements outside the scope is
+  // held (not saved) until the BA decides.
+  const scopeTouched = useRef(false);
+  const changeScope = (u: string[] | ((prev: string[]) => string[])) => { scopeTouched.current = true; setScopeIds(u); };
+  const [scopeHold, setScopeHold] = useState<{content: string; check: CitationCheck} | null>(null);
+  const [showScope, setShowScope] = useState(false);
+  const [rtmInfo, setRtmInfo] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState<"approve"|"revise"|null>(null);
   const [lifecycleError, setLifecycleError] = useState("");
   const endRef      = useRef<HTMLDivElement>(null);
@@ -690,9 +753,9 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
   // contextFor(history) resolves it for the exact conversation being sent, so this
   // area's own approved/draft content is referenced rather than pasted twice when
   // the conversation already contains it verbatim.
-  const contextFor = useCallback((history: Message[]) => buildWorkContext({
+  const contextFor = useCallback((history: Message[], scope: string[] = scopeIds) => buildWorkContext({
     area: ws.id as WorkAreaId, project, notes, artifacts, findings, decisions,
-    testingScopeIds: scopeIds, conversation: history,
+    testingScopeIds: scope, conversation: history,
     methodologyLabel: m => METHODOLOGY_LABEL[m] ?? m,
   }), [ws.id, project, notes, artifacts, findings, decisions, scopeIds]);
   const workCtx = useMemo(() => contextFor(messages), [contextFor, messages]);
@@ -733,6 +796,15 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
   // approved Requirements. Nothing is ever assumed to be in scope; scopeIds
   // starts empty and only grows from an explicit checkbox.
   const scopeCandidateIds = ws.id === "testing" ? testingScopeCandidates(artifacts) : [];
+  // Reopening Testing restores the scope its latest version was saved with, so a
+  // follow-up never silently runs with an empty scope.
+  useEffect(() => {
+    if (ws.id !== "testing" || scopeTouched.current) return;
+    setScopeIds(restoreScope(artifacts, testingScopeCandidates(artifacts)));
+  }, [ws.id, artifacts]);
+  // Upstream work this area would use that is still only a Draft (QA-05).
+  const waitingUpstream = draftOnlyUpstream(ws.id as WorkAreaId, artifacts);
+  const openArtifactById = (id: string) => { const a = artifacts.find(x => x.id === id); if (a) onOpenArtifact(a); };
 
   // Load saved conversation
   useEffect(() => {
@@ -824,7 +896,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id, reply)) {
         setHasAnalysis(true);
-        savedArtifactId = await saveArtifact(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds});
+        savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds});
       }
       await persistConversation(updated, savedArtifactId);
     } catch {
@@ -864,7 +936,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       let savedArtifactId: string | undefined;
       if (!stillTruncated && isAnalysisDone(ws.id, mergedContent)) {
         setHasAnalysis(true);
-        savedArtifactId = await saveArtifact(mergedContent);
+        savedArtifactId = await saveWork(mergedContent);
       }
       await persistConversation(updated, savedArtifactId);
     } catch {
@@ -890,7 +962,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
   // none, on a workstream's first-ever generation). Root-caused live: a fresh
   // conversation's first save recorded context_finding_ids: [] despite three
   // real accepted findings having been used as context for that exact call.
-  async function saveArtifact(directContent?: string, ctxOverride?: {sourceIds:string[]; findingIds:string[]; sessionIds:string[]}): Promise<string | undefined> {
+  async function saveArtifact(directContent?: string, ctxOverride?: {sourceIds:string[]; findingIds:string[]; sessionIds:string[]; scopeIds?:string[]}): Promise<string | undefined> {
     if (saveStatus === "saving") return undefined;
     const finalContent = directContent ?? [...messages].reverse().find(m=>m.role==="assistant"&&isAnalysisDone(ws.id,m.content))?.content;
     if (!finalContent) return undefined;
@@ -898,8 +970,9 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
     const sourceIds = ctxOverride?.sourceIds ?? contextSourceIds;
     const findingIds = ctxOverride?.findingIds ?? contextFindingIds;
     const sessionIds = ctxOverride?.sessionIds ?? contextSessionIds;
+    const savedScope = ctxOverride?.scopeIds ?? scopeIds;
     try {
-      const r = await mutateArtifact<{artifact: Artifact}>(project.id, "autosave", {type:ws.artifactType,title:ARTIFACT_TYPE_LABEL[ws.artifactType]??ws.label,content:finalContent,reasoning_context:{tool:ws.id,methodology:project.methodology,saved_at:new Date().toISOString(),...(findingIds.length>0?{context_finding_ids:findingIds,context_session_ids:sessionIds}:{}),...(scopeIds.length>0?{scope_ids:scopeIds}:{})},source_artifact_ids:sourceIds});
+      const r = await mutateArtifact<{artifact: Artifact}>(project.id, "autosave", {type:ws.artifactType,title:ARTIFACT_TYPE_LABEL[ws.artifactType]??ws.label,content:finalContent,reasoning_context:{tool:ws.id,methodology:project.methodology,saved_at:new Date().toISOString(),...(findingIds.length>0?{context_finding_ids:findingIds,context_session_ids:sessionIds}:{}),...(savedScope.length>0?{scope_ids:savedScope}:{})},source_artifact_ids:sourceIds});
       if (r.ok) {
         setSaveStatus("saved");
         onArtifactSaved(r.data.artifact);
@@ -913,6 +986,33 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       setSaveStatus("error");
       return undefined;
     }
+  }
+
+  // Testing: a version is saved only when every requirement its test cases cite is in
+  // the declared scope (and in the approved Requirements). Otherwise nothing is saved
+  // and the BA decides — the conversation history never widens the scope silently.
+  async function saveWork(content: string | undefined, ctx?: {sourceIds:string[]; findingIds:string[]; sessionIds:string[]}, scope: string[] = scopeIds): Promise<string | undefined> {
+    if (ws.id === "testing") {
+      const finalContent = content ?? [...messages].reverse().find(m=>m.role==="assistant"&&isAnalysisDone(ws.id,m.content))?.content;
+      if (finalContent) {
+        const check = checkTestingCitations(finalContent, scope, testingScopeCandidates(artifacts));
+        if (!check.ok) { setScopeHold({content: finalContent, check}); return undefined; }
+      }
+    }
+    setScopeHold(null);
+    return saveArtifact(content, ctx ? {...ctx, scopeIds: scope} : {sourceIds: contextSourceIds, findingIds: contextFindingIds, sessionIds: contextSessionIds, scopeIds: scope});
+  }
+
+  // "Add to scope and save": the cited requirements join the scope, and the version is
+  // saved with that scope and connected to the approved Requirements it tests.
+  async function addCitedToScopeAndSave() {
+    if (!scopeHold || scopeHold.check.notInRequirements.length) return;
+    const next = [...new Set([...scopeIds, ...scopeHold.check.outOfScope])];
+    changeScope(next);
+    const ctx = contextFor(messages, next);
+    setContextSourceIds(ctx.sourceIds); setContextFindingIds(ctx.findingIds); setContextSessionIds(ctx.sessionIds);
+    const id = await saveWork(scopeHold.content, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}, next);
+    if (id) await persistConversation(messages, id);
   }
 
   function startEdit(idx: number) {
@@ -958,7 +1058,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
-      if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveArtifact(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
+      if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
       await persistConversation(updated, savedArtifactId);
     } catch {
       fail(0);
@@ -1001,7 +1101,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
-      if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveArtifact(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
+      if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
       await persistConversation(updated, savedArtifactId);
     } catch {
       fail(0);
@@ -1086,7 +1186,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
           <span style={{fontFamily:"var(--font-mono)",fontSize:10.5,color:scopeIds.length?"var(--teal)":"var(--lc-text-4)"}}>
             {scopeIds.length} of {scopeCandidateIds.length} selected
           </span>
-          <button onClick={()=>setScopeIds(scopeIds.length ? [] : scopeCandidateIds)}
+          <button onClick={()=>changeScope(scopeIds.length ? [] : scopeCandidateIds)}
             style={{background:"none",border:"none",color:"var(--teal)",fontSize:10.5,fontWeight:700,cursor:"pointer",padding:0}}>
             {scopeIds.length ? "Clear" : "Select all"}
           </button>
@@ -1096,7 +1196,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
         {scopeCandidateIds.map(id=>{
           const on = scopeIds.includes(id);
           return (
-            <button key={id} onClick={()=>setScopeIds(prev=>on?prev.filter(x=>x!==id):[...prev,id])}
+            <button key={id} onClick={()=>changeScope(prev=>on?prev.filter(x=>x!==id):[...prev,id])}
               style={{display:"flex",alignItems:"center",gap:5,padding:"4px 8px",borderRadius:6,border:`1px solid ${on?"rgba(52,64,125,.3)":"var(--lc-border)"}`,background:on?"var(--lc-teal-bg)":"none",color:on?"var(--teal)":"var(--lc-text-4)",fontSize:11,fontFamily:"var(--font-mono)",fontWeight:600,cursor:"pointer"}}>
               <span style={{width:10,height:10,borderRadius:3,border:`1.5px solid ${on?"var(--teal)":"var(--lc-text-5)"}`,background:on?"var(--teal)":"none",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>
                 {on && <svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="#f5f1e7" strokeWidth="4" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>}
@@ -1106,6 +1206,13 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
           );
         })}
       </div>
+    </div>
+  ) : ws.id === "testing" && !testingLocked ? (
+    <div role="note" className="ws-scope-empty" style={{padding:"10px 12px",background:"var(--lc-surface)",border:"1px solid var(--lc-border)",borderRadius:9,marginBottom:14,fontSize:12.5,color:"var(--lc-text-2)",lineHeight:1.6}}>
+      {waitingUpstream.find(w => w.type === "requirements") ? (<>
+        Requirements v{waitingUpstream.find(w => w.type === "requirements")!.version} is a draft. Approve it to choose which requirements this testing round covers.{" "}
+        <button onClick={()=>openArtifactById(waitingUpstream.find(w => w.type === "requirements")!.id)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12.5,fontWeight:600,color:"var(--teal)",fontFamily:"inherit"}}>Open Requirements v{waitingUpstream.find(w => w.type === "requirements")!.version} →</button>
+      </>) : "No approved Requirements yet. Approve Requirements to choose which requirements this testing round covers."}
     </div>
   ) : null;
 
@@ -1133,6 +1240,22 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       <button style={noticeBtn} onClick={()=>setRequestNotice(null)}>Dismiss</button>
     </div>
   ));
+
+  const reqApproved = artifacts.filter(a => a.type === "requirements" && a.status === "approved").sort((a, b) => b.version - a.version)[0];
+  const idList = (ids: string[]) => ids.length > 8 ? `${ids.slice(0, 8).join(", ")} and ${ids.length - 8} more` : ids.join(", ");
+  const scopeHoldEl = scopeHold && (
+    <div role="alert" className="ws-scope-hold" style={{marginTop:10,padding:"12px 14px",borderRadius:10,background:"var(--lc-amber-bg)",border:"1px solid rgba(181,116,31,.3)",fontSize:13,color:"var(--lc-text-1)",lineHeight:1.55}}>
+      {scopeHold.check.notInRequirements.length ? (
+        <div>Not saved. These test cases cite {idList(scopeHold.check.notInRequirements)}, which {scopeHold.check.notInRequirements.length === 1 ? "isn't" : "aren't"} in the approved Requirements{reqApproved ? ` v${reqApproved.version}` : ""}. Ask for test cases for the requirements in scope, or check the requirement IDs.</div>
+      ) : (
+        <div>Not saved yet. These test cases cover {idList(scopeHold.check.outOfScope)}, which {scopeHold.check.outOfScope.length === 1 ? "isn't" : "aren't"} in this testing round&apos;s scope{scopeIds.length ? "" : " (no requirements are selected)"}. Add {scopeHold.check.outOfScope.length === 1 ? "it" : "them"} to the scope to save this version connected to Requirements v{reqApproved?.version}, or keep it unsaved.</div>
+      )}
+      <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10}}>
+        {!scopeHold.check.notInRequirements.length && <button style={noticeBtn} onClick={addCitedToScopeAndSave}>Add to scope and save</button>}
+        <button style={noticeBtn} onClick={()=>setScopeHold(null)}>{scopeHold.check.notInRequirements.length ? "Dismiss" : "Don't save"}</button>
+      </div>
+    </div>
+  );
 
   const composerBox = (main: boolean, bare = false) => (
     <>
@@ -1162,6 +1285,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
             </div>
           </div>
     {requestNoticeEl}
+    {scopeHoldEl}
     </>
   );
 
@@ -1199,6 +1323,12 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
               <span className="ws-context-label">Context in use</span>
               {contextInUse.map(c => <span key={c} className="ws-context-item">{c}</span>)}
             </span>
+            {waitingUpstream.map(w => (
+              <span key={w.id} className="ws-draft-upstream" style={{fontSize:12,color:"var(--lc-text-3)"}}>
+                {w.label} v{w.version} is a draft. Approve it to use it here.{" "}
+                <button onClick={()=>openArtifactById(w.id)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit"}}>Open →</button>
+              </span>
+            ))}
             {relevantFindings.length > 0 && (
               <button onClick={()=>setShowFindings(true)}
                 style={{display:"flex",alignItems:"center",gap:5,padding:"2px 8px",background:"var(--lc-teal-bg)",border:"1px solid var(--lc-teal-border)",borderRadius:6,fontSize:11,color:"var(--teal)",fontFamily:"var(--font-mono)",cursor:"pointer"}}>
@@ -1209,7 +1339,10 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
             {/* RTM is contextual to Requirements and Testing only — not a
                 project-wide control on every work area. */}
             {(ws.id === "requirements" || ws.id === "testing") && (
-              !isPro ? <a href="/pricing" title="The Requirements Traceability Matrix is a Pro feature" className="ws-rtm-pro" style={{fontSize:12,fontWeight:600,color:"var(--lc-text-3)",whiteSpace:"nowrap"}}>Traceability (RTM) · Pro →</a> : <button onClick={onOpenRTM} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit",whiteSpace:"nowrap"}}>Traceability (RTM) →</button>
+              !isPro ? <span style={{display:"contents"}}>
+                <button onClick={()=>setRtmInfo(v=>!v)} aria-expanded={rtmInfo} className="ws-rtm-pro" style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--lc-text-3)",fontFamily:"inherit",whiteSpace:"nowrap"}}>Traceability (RTM) · Pro</button>
+                {rtmInfo && <span role="note" style={{flexBasis:"100%",fontSize:12.5,color:"var(--lc-text-2)",lineHeight:1.6}}>The Requirements Traceability Matrix shows which approved requirements and user stories your test cases cover, and exports it to Excel. It is a Pro feature. <a href="/pricing" style={{color:"var(--teal)",fontWeight:700}}>Upgrade to Pro →</a></span>}
+              </span> : <button onClick={onOpenRTM} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit",whiteSpace:"nowrap"}}>Traceability (RTM) →</button>
             )}
             {/* Work produced outside TheBAPortal only — never in-app work. */}
             {centredStart && !(testingLocked && !testingEligible) && (
@@ -1363,7 +1496,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
               <span style={{color:"var(--lc-text-3)"}}>Saved as Draft</span>
             ))}
             {saveStatus === "error" && (
-              <button onClick={()=>saveArtifact()} style={{display:"flex",alignItems:"center",gap:6,padding:"5px 10px",borderRadius:7,background:"var(--lc-red-bg)",border:"1px solid var(--lc-red-border)",fontSize:12,fontWeight:600,color:"var(--lc-red)",cursor:"pointer"}}>
+              <button onClick={()=>saveWork(undefined)} style={{display:"flex",alignItems:"center",gap:6,padding:"5px 10px",borderRadius:7,background:"var(--lc-red-bg)",border:"1px solid var(--lc-red-border)",fontSize:12,fontWeight:600,color:"var(--lc-red)",cursor:"pointer"}}>
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 Save failed — retry
               </button>
@@ -1404,6 +1537,15 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
           On a blank simplified start the composer sits in the page instead. */}
       {!isBlankStart && (
       <div style={{padding:"10px 32px 16px",flexShrink:0}} className="ws-composer">
+        {ws.id === "testing" && !testingLocked && messages.length > 0 && (
+          <div style={{marginBottom:8}}>
+            <div className="ws-scope-summary" style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:12,color:"var(--lc-text-3)"}}>
+              <span>Testing scope: {scopeCandidateIds.length ? `${scopeIds.length} of ${scopeCandidateIds.length} requirements selected` : "no approved Requirements"}</span>
+              {scopeCandidateIds.length > 0 && <button onClick={()=>setShowScope(v=>!v)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,fontWeight:600,color:"var(--teal)",fontFamily:"inherit"}}>{showScope ? "Hide" : "Change"}</button>}
+            </div>
+            {showScope && <div style={{marginTop:8}}>{scopePicker}</div>}
+          </div>
+        )}
         {testingLocked ? testingProNotice : composerBox(false)}
       </div>
       )}
@@ -1474,7 +1616,7 @@ function WorkstreamsHub({project, artifacts, onSelectWs, onOpenContext}: {projec
         })}
       </div>
       <div style={{marginTop:20,padding:"12px 16px",background:"var(--lc-surface)",border:"1px solid var(--lc-border)",borderRadius:"var(--radius)",fontSize:12.5,color:"var(--lc-text-3)",lineHeight:1.6}}>
-        Workstreams are independent — open them in any order. The system tracks what is complete and suggests what makes sense next.
+        Open work areas in any order. When you approve work, it is shared automatically with the areas that build on it; drafts stay in their own area until you approve them.
       </div>
     </div>
     </div>
@@ -1584,10 +1726,11 @@ export default function ProjectWorkspaceClient({user,profile,project,initialArti
               wsStatusLabel={wsStatusInfo}
               onSelectWs={(wsId)=>goToWorkstream(wsId as WorkstreamId)}
               onOpenIntelligence={()=>router.push(`/ba-intelligence?project=${project.id}`)}
+              onOpenCoverage={()=>{ if (isPro) { setActiveTab("work"); setViewingArtifact(null); setShowRTM(true); } else goToWorkstream("testing" as WorkstreamId); }}
               onNoteAdded={(n)=>setNotes(prev=>[...prev,n])}
             />
           ) : showRTM ? (
-            <RTMPanel artifacts={artifacts} onClose={()=>setShowRTM(false)} onGoToRequirements={()=>{setShowRTM(false);setActiveWs(WORKSTREAMS.find(w=>w.id==="requirements")??null);}}/>
+            <RTMPanel artifacts={artifacts} exportContext={{projectName:project.name, organization:project.organizations?.name ?? null}} projectId={project.id} onClose={()=>setShowRTM(false)} onGoToRequirements={()=>{setShowRTM(false);setActiveWs(WORKSTREAMS.find(w=>w.id==="requirements")??null);}}/>
           ) : viewingArtifact ? (
             <ArtifactViewer artifact={viewingArtifact} projectId={project.id} exportContext={{projectName:project.name, organization:project.organizations?.name ?? null}} onStatusChange={handleStatusChange} onClose={()=>setViewingArtifact(null)}
               onRevised={(a)=>{handleArtifactSaved(a);setViewingArtifact(a);}} canExportTestingXlsx={isPro}/>
