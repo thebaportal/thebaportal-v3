@@ -35,7 +35,7 @@ const FAQ_GROUPS = [
       },
       {
         q: "What is Decision Lab?",
-        a: "Decision Lab is for structured reasoning, separate from document generation. Compare Options weighs 2–3 choices and recommends one with stated reasoning. Assess Risks builds a risk register. Challenge Assumptions surfaces stated and hidden assumptions in anything you paste. Stakeholder Intelligence maps influence and likely objections. A Decision Explorer lets you ask follow-up questions against the same analysis.",
+        a: "Decision Lab is for structured reasoning, separate from document generation. Compare Options compares the alternatives you describe against the factors that matter, without choosing for you; Recommend Direction gives a recommendation with its reasons. Assess Risks builds a risk register. Challenge Assumptions surfaces stated and hidden assumptions in anything you paste. Stakeholder Intelligence maps influence and likely objections. Thought Buddy (Pro) lets you ask follow-up questions about the same decision.",
       },
       {
         q: "What is Template Studio?",
@@ -126,7 +126,7 @@ export default function FAQPage() {
             Frequently asked questions
           </h1>
           <p style={{ fontSize: "16px", color: "#9090a8", lineHeight: 1.68, maxWidth: "480px" }}>
-            Everything you need to know about the platform. Can not find an answer? Email support@thebaportal.com.
+            Everything you need to know about the platform. Can't find an answer? Email support@thebaportal.com.
           </p>
         </div>
 

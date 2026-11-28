@@ -4,38 +4,50 @@ import { classifyAiError, aiErrorClass } from "@/lib/aiErrors";
 import { opsLog, hashUser, type OpsFields } from "@/lib/opsLog";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
-import { getApprovedArtifacts } from "@/lib/projects/context";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createHash, randomUUID } from "crypto";
 import { getEntitlements, FREE_DECISION_LAB_ANALYSES } from "@/lib/entitlements";
 import { upgradeRequired } from "@/lib/upgradeRequired";
-import { isGateMessage } from "@/lib/decisionLabGate";
+import { parseGate, GATE_TEXT } from "@/lib/decisionLabGate";
+import { extractStatedOptions } from "@/lib/decisionLabOptions";
+import { buildWorkContext } from "@/lib/projects/workContext";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const adminClient = () => createAdminClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } });
 type Quota = { used: number; limit: number; resets_at: string };
 
-const CONTEXT_TYPE_LABEL: Record<string, string> = {
-  problem_analysis: "Problem Analysis",
-  stakeholder_analysis: "Stakeholder Analysis",
-  requirements: "Requirements",
-  process_map: "Process Analysis",
-  user_stories: "User Stories",
-  brd: "Business Case",
-};
-
+// Project context through the SAME rules the Work areas use (src/lib/projects/workContext.ts,
+// area "decision-lab"): relevant approved work only, each layer labelled with its trust level,
+// plus the project brief, notes, accepted findings and logged decisions. Release 3 (QA-03):
+// replaces a Decision Lab-only builder that sent every approved document of every type in full.
 async function buildProjectContext(projectId: string, userId: string): Promise<{ text: string; sourceIds: string[] }> {
-  const artifacts = await getApprovedArtifacts(projectId, userId);
-  if (!artifacts.length) return { text: "", sourceIds: [] };
-  const sections = artifacts.map(a => {
-    const label = CONTEXT_TYPE_LABEL[a.type] ?? a.type;
-    return `## Approved ${label}\n${a.content}`;
+  const db = adminClient();
+  const [proj, arts, finds, decs, notes] = await Promise.all([
+    db.from("projects").select("name, problem_statement, methodology, industry, country, relevant_context").eq("id", projectId).eq("user_id", userId).maybeSingle(),
+    db.from("artifacts").select("id, type, title, content, status, version, reasoning_context, lineage_id").eq("project_id", projectId).eq("user_id", userId).eq("status", "approved"),
+    db.from("ba_intel_findings").select("id, session_id, category, finding_text").eq("project_id", projectId).eq("user_id", userId).eq("review_status", "accepted"),
+    db.from("decision_log").select("id, decision_text, made_by, decision_date, status, impact_notes, created_at").eq("project_id", projectId).eq("user_id", userId).order("created_at", { ascending: true }),
+    db.from("ba_intel_sessions").select("id, source_label, source_text, created_at").eq("project_id", projectId).eq("user_id", userId).eq("status", "noted").order("created_at", { ascending: true }),
+  ]);
+  if (!proj.data) return { text: "", sourceIds: [] };   // not this user's project: no context
+  const ctx = buildWorkContext({
+    area: "decision-lab", project: proj.data, notes: notes.data ?? [], artifacts: arts.data ?? [],
+    findings: finds.data ?? [], decisions: decs.data ?? [],
   });
-  return {
-    text: `[PROJECT CONTEXT]\n${sections.join("\n\n")}\n\n[SITUATION]\n`,
-    sourceIds: artifacts.map(a => a.id),
-  };
+  return { text: ctx.parts.map(p => p.prompt).join("\n\n"), sourceIds: ctx.sourceIds };
 }
+
+// The same rule in every mode, so off-topic or project-related situations are handled consistently (QA-03).
+const PROJECT_CONTEXT_RULE = `
+
+---
+
+SITUATION AND PROJECT CONTEXT — applies to this whole analysis:
+
+The input has a [SITUATION] section written by the user, and may have a [PROJECT CONTEXT — BACKGROUND ONLY] section drawn from the project's approved work, accepted findings and logged decisions.
+- Analyse the SITUATION. It alone defines the decision, the options and the question.
+- Use project context only as supporting background, to ground facts, constraints, stakeholders and risks, respecting the trust level stated for each part. Never take options, decisions or conclusions from it that the situation does not contain.
+- If the situation is unrelated to the project context, analyse the situation as written and say once, briefly, that the project context did not apply. Do not refuse.`;
 
 const DATE_PLACEHOLDER = "[CURRENT_DATE]";
 
@@ -161,21 +173,23 @@ OPTION SET:
 
 VALIDATION GATE — apply this before anything else:
 
-Step 1: Identify how many distinct alternatives are present in the user's input.
+If the input contains an [OPTIONS STATED BY THE USER] section, the alternatives are already identified: skip this gate and compare exactly those options.
 
-An alternative is a genuine option the decision-maker is considering. It must be explicitly present in the input. You may recognise alternatives expressed naturally in language, not just formally labelled options.
+Step 1: Identify how many distinct alternatives are present in the [SITUATION] section. Count only from the situation, never from project context.
+
+An alternative is a genuine option the decision-maker is considering. It must be explicitly present in the situation. Recognise alternatives however they are written: labelled ("Option A … Option B"), numbered or bulleted, "X or Y", "whether to X or Y", or sequencing choices such as "do X first or Y first" (each order is a distinct alternative).
 
 Apply this logic:
 
 0 alternatives found:
-Do not produce a comparison. Do not output a heading, a situation summary, a date, or any other content. Your entire response must be exactly this one sentence and nothing else:
+Do not produce a comparison. Your entire response must be exactly this one token and nothing else:
 
-I couldn't identify multiple options to compare from the information provided. Compare Options works best when you describe at least two alternatives you are considering. Add the options you want evaluated and try again.
+GATE_NO_OPTIONS
 
 1 alternative found:
-Do not produce a comparison. Do not output a heading, a situation summary, a date, or any other content. Your entire response must be exactly this one sentence and nothing else:
+Do not produce a comparison. Your entire response must be exactly this one token and nothing else:
 
-I can see one option in what you've described, but Compare Options needs at least two alternatives to work with. What else are you considering? If you're not sure, I can suggest some alternatives worth exploring.
+GATE_ONE_OPTION
 
 2 or more alternatives found:
 Proceed with the comparison below.
@@ -1031,12 +1045,17 @@ export async function POST(request: Request) {
     const now = new Date();
     const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
     const currentDate = `${months[now.getMonth()]} ${now.getFullYear()}`;
-    const systemPrompt = rawPrompt.split(DATE_PLACEHOLDER).join(currentDate);
+    const systemPrompt = rawPrompt.split(DATE_PLACEHOLDER).join(currentDate) + PROJECT_CONTEXT_RULE;
 
     const { text: projectContext, sourceIds } = project_id
       ? await buildProjectContext(project_id, user.id)
       : { text: "", sourceIds: [] as string[] };
-    const userContent = projectContext ? `${projectContext}${situation.trim()}` : situation.trim();
+    const stated = mode === "compare-options" ? extractStatedOptions(situation) : [];
+    const userContent = [
+      `[SITUATION]\n${situation.trim()}`,
+      ...(stated.length ? [`[OPTIONS STATED BY THE USER — ${stated.length}]\n${stated.map((o, i) => `${i + 1}. ${o}`).join("\n")}\nThese are the alternatives to compare.`] : []),
+      ...(projectContext ? [`[PROJECT CONTEXT — BACKGROUND ONLY]\n${projectContext}`] : []),
+    ].join("\n\n");
     promptChars = systemPrompt.length + userContent.length;
     log("info", "started", { prompt_chars: promptChars, allowance: quota ? "reserved" : undefined });
 
@@ -1048,9 +1067,11 @@ export async function POST(request: Request) {
     }, interactiveAiLimits());
 
     if (response.content[0]?.type !== "text") throw new Error("model returned no text");
-    const text = response.content[0].text;
+    const reply = response.content[0].text;
+    const gate = parseGate(reply);
+    const text = gate ? GATE_TEXT[gate] : reply;
 
-    if (isGateMessage(text)) {
+    if (gate) {
       // Not a full analysis (the model asked for more options): the slot is released, not consumed.
       if (quota) { await release(); quota = { ...quota, used: quota.used - 1 }; }
       log("info", "gate", { prompt_chars: promptChars, output_chars: text.length, allowance: quota ? "not_used" : undefined });

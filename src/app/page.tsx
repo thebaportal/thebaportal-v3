@@ -91,7 +91,7 @@ const DECISION_MODES = [
   { label: "Assess Risks",             desc: "Build a risk register anchored in your actual situation.", color: "#f472b6" },
   { label: "Challenge Assumptions",    desc: "Surface stated and hidden assumptions before they cost you.", color: "#60a5fa" },
   { label: "Stakeholder Intelligence", desc: "Map influence and likely objections before you present.", color: "#34d399" },
-  { label: "Decision Explorer",        desc: "Ask follow-up questions against the same analysis.", color: "#fbbf24" },
+  { label: "Thought Buddy",            desc: "Ask follow-up questions about the same decision.", color: "#fbbf24" },
 ];
 
 const TEMPLATES = ["BRD", "FRD", "Use Cases", "RACI", "Business Case", "RTM"];
@@ -523,7 +523,7 @@ function DecisionPreviewPanel() {
         <div style={{ width: 24, height: 24, borderRadius: 6, background: "rgba(141,151,217,0.16)", border: "1px solid rgba(141,151,217,0.3)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8d97d9" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
         </div>
-        <span style={{ fontSize: 13.5, fontWeight: 700, color: "#f2f2f8", flex: 1 }}>Decision Explorer</span>
+        <span style={{ fontSize: 13.5, fontWeight: 700, color: "#f2f2f8", flex: 1 }}>Thought Buddy</span>
         <span style={{ fontSize: 11.5, color: "#8a8aa0", display: "flex", alignItems: "center", gap: 4 }}>
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.6" y1="10.5" x2="15.4" y2="6.5" /><line x1="8.6" y1="13.5" x2="15.4" y2="17.5" /></svg>
           Share

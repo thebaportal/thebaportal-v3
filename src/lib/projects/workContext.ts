@@ -16,7 +16,10 @@
 
 export type WorkAreaId =
   | "problem-analysis" | "stakeholder-analysis" | "requirements" | "process-analysis"
-  | "user-stories" | "business-case" | "testing";
+  | "user-stories" | "business-case" | "testing"
+  // Decision Lab is not a Work area that produces one evolving document, but it reads the
+  // same project through the same relevance and trust rules (Release 3).
+  | "decision-lab";
 
 export interface CtxProject {
   name: string; problem_statement?: string; methodology?: string;
@@ -48,6 +51,9 @@ export const WORK_CONTEXT: Record<WorkAreaId, { artifactTypes: string[]; finding
   "user-stories":         { artifactTypes: ["requirements"],                                                       findingCategories: ["business_rule", "edge_case"] },
   "business-case":        { artifactTypes: ["problem_analysis", "stakeholder_analysis", "requirements", "decision_lab_output"], findingCategories: ["business_rule", "contradiction", "unresolved_question"] },
   "testing":              { artifactTypes: [],                                                                     findingCategories: ["edge_case", "business_rule"] },
+  // Decision Lab weighs a decision: the problem, who is affected, how work flows, what must change and the case for it.
+  // Not Testing or User Stories (delivery detail), not other Decision Lab outputs (no decision reasons from another).
+  "decision-lab":         { artifactTypes: ["problem_analysis", "stakeholder_analysis", "process_map", "requirements", "brd"], findingCategories: ["business_rule", "contradiction", "unresolved_question"] },
 };
 
 export const CONTEXT_TYPE_LABEL: Record<string, string> = {
@@ -166,7 +172,8 @@ export interface WorkContext<F extends CtxFinding = CtxFinding> {
 }
 
 /** The artifact type each Work area produces. */
-export const AREA_ARTIFACT_TYPE: Record<WorkAreaId, string> = {
+export const AREA_ARTIFACT_TYPE: Record<WorkAreaId, string | null> = {
+  "decision-lab": null,   // no single evolving document of its own
   "problem-analysis": "problem_analysis", "stakeholder-analysis": "stakeholder_analysis", "requirements": "requirements",
   "process-analysis": "process_map", "user-stories": "user_stories", "business-case": "brd", "testing": "test_case",
 };
@@ -216,7 +223,7 @@ export function buildWorkContext<F extends CtxFinding>(input: {
 
   // This area's own current state: its latest Approved version is the authoritative
   // baseline; a newer Draft is working state for this area only (never sent elsewhere).
-  parts.push(...resolveCurrent(area, artifacts, input.conversation ?? []));
+  if (AREA_ARTIFACT_TYPE[area]) parts.push(...resolveCurrent(area, artifacts, input.conversation ?? []));
   const used = new Set(parts.flatMap(x => x.baselineIds ?? []));
 
   // Approved artifacts — trusted evidence; drafts never included
@@ -302,7 +309,9 @@ export function buildWorkContext<F extends CtxFinding>(input: {
  * message in the conversation being sent is referenced, not pasted again.
  */
 function resolveCurrent(area: WorkAreaId, artifacts: CtxArtifact[], conversation: { role: string; content: string }[]): ContextPart[] {
-  const type = AREA_ARTIFACT_TYPE[area], label = CONTEXT_TYPE_LABEL[type] ?? type;
+  const type = AREA_ARTIFACT_TYPE[area];
+  if (!type) return [];
+  const label = CONTEXT_TYPE_LABEL[type] ?? type;
   const inConversation = (a: CtxArtifact) => conversation.some(m => m.role === "assistant" && norm(m.content) === norm(a.content));
   const approved = latestApproved(artifacts, type);
   const draft = artifacts

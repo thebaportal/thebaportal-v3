@@ -584,7 +584,7 @@ function ResultsPanel({ activeMode, results, gates, onSwitchMode, loading, situa
             );
           })}
 
-          {/* Decision Explorer tab — always visible when situation exists */}
+          {/* Thought Buddy tab (the Pro feature sold as "Thought Buddy") — visible as soon as there is a situation */}
           {hasSituation && (
             <>
               {completedModes.length > 0 && (
@@ -602,14 +602,14 @@ function ResultsPanel({ activeMode, results, gates, onSwitchMode, loading, situa
                   transition: "all 0.15s",
                 }}
               >
-                Decision Explorer
+                Thought Buddy
               </button>
             </>
           )}
         </div>
       )}
 
-      {/* Decision Explorer content */}
+      {/* Thought Buddy content */}
       {showExplorerContent && (
         isPro ? <DecisionExplorerPanel situation={situation} /> : <ProLock feature="Thought Buddy" />
       )}
@@ -641,7 +641,7 @@ function ResultsPanel({ activeMode, results, gates, onSwitchMode, loading, situa
       {!explorerActive && !activeMode && !loading && completedModes.length === 0 && hasSituation && (
         <div style={{ padding: "40px 32px", textAlign: "center" }}>
           <p style={{ fontSize: 14, color: "var(--lc-text-4)", margin: 0, lineHeight: 1.6 }}>
-            Choose an analysis approach above, or open Decision Explorer to ask a question.
+            Choose an analysis approach above, or ask Thought Buddy a question about your situation.
           </p>
         </div>
       )}
@@ -671,7 +671,7 @@ function ResultsPanel({ activeMode, results, gates, onSwitchMode, loading, situa
   );
 }
 
-// ── Decision Explorer ─────────────────────────────────────────────────────────
+// ── Thought Buddy ─────────────────────────────────────────────────────────
 
 function DecisionExplorerPanel({ situation }: { situation: string }) {
   const [question, setQuestion] = useState("");
@@ -718,9 +718,9 @@ function DecisionExplorerPanel({ situation }: { situation: string }) {
       {/* Empty state header */}
       {history.length === 0 && (
         <div style={{ padding: "28px 32px 20px" }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: "var(--lc-text-1)", marginBottom: 4 }}>Decision Explorer</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: "var(--lc-text-1)", marginBottom: 4 }}>Thought Buddy</div>
           <div style={{ fontSize: 13, color: "var(--lc-text-3)", lineHeight: 1.6 }}>
-            Ask a question, test a scenario, run the numbers, or challenge the analysis.
+            Ask a question about the decision you described: test a scenario, run the numbers, or challenge an analysis. You don&apos;t need to run an analysis first. Type your question below and press Enter.
           </div>
         </div>
       )}
@@ -1250,7 +1250,7 @@ export default function DecisionLabClient({ user, initialProjectId, isPro, initi
             situationLocked={situationLocked}
           />
 
-          {/* Results + Decision Explorer */}
+          {/* Results + Thought Buddy */}
           <ResultsPanel
             isPro={isPro}
             activeMode={activeMode}
