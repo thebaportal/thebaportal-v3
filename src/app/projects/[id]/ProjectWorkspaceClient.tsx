@@ -8,7 +8,11 @@ import ProjectNavBar from "@/components/ProjectNavBar";
 import DocumentViewer from "@/components/DocumentViewer";
 import { buildRTMView } from "@/lib/rtm";
 import { computeAttention, extractItemIds, type AttentionItem } from "@/lib/projects/attention";
-import { computeImpacts, type ImpactReview } from "@/lib/projects/impact";
+import { computeImpacts, type ImpactReview, type ImpactSummary } from "@/lib/projects/impact";
+import { areaImpact, affectedLabel } from "@/lib/projects/areaImpact";
+import { describeChanges } from "@/lib/projects/versionChanges";
+import { mergeContinuation, DELIVERABLE_END } from "@/lib/deliverable";
+import ImpactPanel from "./ImpactPanel";
 import { assessGrounding, evidenceStatement, type Grounding } from "@/lib/projects/grounding";
 import { buildWorkContext, testingScopeCandidates, draftOnlyUpstream, CONTEXT_TYPE_LABEL, FINDING_CATEGORY_META, type WorkAreaId } from "@/lib/projects/workContext";
 import { checkTestingCitations, restoreScope, testingRecordState, type CitationCheck } from "@/lib/projects/testingIntegrity";
@@ -37,7 +41,7 @@ interface Decision {
   id: string; decision_text: string; made_by?: string;
   decision_date?: string; status: string; impact_notes?: string; created_at: string;
 }
-interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; note?: string; }
+interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; note?: string; changes?: string[]; changesFrom?: string; }
 // A Project Context note ("Add context") — BA-supplied source material.
 export interface ProjectNote { id: string; source_label: string | null; source_text: string; created_at: string; }
 
@@ -505,8 +509,13 @@ export function ArtifactViewer({artifact,projectId,exportContext,onStatusChange,
 // "Covered" is DIRECT coverage only (an approved test case's Covers line names the
 // item). A story whose requirement is tested shows a neutral "indirect" line and is
 // never counted as covered (src/lib/rtm.ts buildRTMView, shared with the Excel export).
-function RTMPanel({artifacts, exportContext, projectId, onClose, onGoToRequirements}: {artifacts: Artifact[]; exportContext: ExportContext; projectId: string; onClose: () => void; onGoToRequirements: () => void}) {
+function RTMPanel({artifacts, impacts, exportContext, projectId, onClose, onGoToRequirements}: {artifacts: Artifact[]; impacts: ImpactSummary; exportContext: ExportContext; projectId: string; onClose: () => void; onGoToRequirements: () => void}) {
   const view = buildRTMView(artifacts);
+  // QA-19/20: requirements whose wording changed after Testing / User Stories were written.
+  const testingImpact = areaImpact(impacts, "test_case"), storiesImpact = areaImpact(impacts, "user_stories");
+  const staleReq = (id: string) => testingImpact?.changedRequirements.get(id);
+  const staleStory = (sat: string[]) => sat.find(r => storiesImpact?.changedRequirements.has(r));
+  const staleCount = view.requirements.filter(r => r.coveredBy.length && staleReq(r.id)).length;
   const c = view.counts;
   const empty = c.requirements + c.stories === 0;
   const [busy, setBusy] = useState(false);
@@ -572,13 +581,19 @@ function RTMPanel({artifacts, exportContext, projectId, onClose, onGoToRequireme
             <p style={{fontSize:12.5,color:"var(--lc-text-3)",lineHeight:1.6,margin:"0 0 18px"}}>
               Built from approved work only. An item is covered when an approved test case names it on its Covers line.
             </p>
+            {(testingImpact || storiesImpact) && (
+              <div role="status" className="rtm-impact" style={{margin:"0 0 18px",padding:"10px 14px",borderRadius:10,background:"var(--lc-amber-bg)",border:"1px solid rgba(181,116,31,.3)",fontSize:12.5,color:"var(--lc-text-1)",lineHeight:1.6}}>
+                {[testingImpact && `${affectedLabel(testingImpact.item)} was built on an earlier version: ${testingImpact.lines.join("; ")}.`, storiesImpact && `${affectedLabel(storiesImpact.item)} was built on an earlier version: ${storiesImpact.lines.join("; ")}.`].filter(Boolean).join(" ")} Coverage marked below may be out of date until that work is reviewed.
+              </div>
+            )}
             {c.requirements > 0 && <>
-              {sectionHead("Requirements", `${c.requirementsCovered} of ${c.requirements} covered`)}
+              {sectionHead("Requirements", `${c.requirementsCovered} of ${c.requirements} covered${staleCount ? ` · ${staleCount} may be out of date` : ""}`)}
               {table(<><th style={th}>Requirement</th><th style={th}>Covered by</th></>,
                 view.requirements.map(r => (
                   <tr key={r.id} style={{borderBottom:"1px solid var(--lc-border)"}}>
                     <td style={idCell}>{r.id}</td>
-                    <td style={{...td,color:r.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>{r.coveredBy.length ? r.coveredBy.join(", ") : "Not covered"}</td>
+                    <td style={{...td,color:r.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>{r.coveredBy.length ? r.coveredBy.join(", ") : "Not covered"}
+                      {r.coveredBy.length > 0 && staleReq(r.id) && <div className="rtm-stale" style={{marginTop:3,fontSize:12,color:"#8a6d1f"}}>May be out of date: {r.id} changed ({staleReq(r.id)}) after these test cases were written</div>}</td>
                   </tr>
                 )))}
             </>}
@@ -590,6 +605,7 @@ function RTMPanel({artifacts, exportContext, projectId, onClose, onGoToRequireme
                     <td style={idCell}>{st.id}</td>
                     <td style={td}>
                       <div style={{color:st.coveredBy.length ? "var(--lc-green)" : "var(--lc-red)"}}>{st.coveredBy.length ? st.coveredBy.join(", ") : "Not covered directly"}</div>
+                      {staleStory(st.satisfies) && <div className="rtm-stale" style={{marginTop:3,fontSize:12,color:"#8a6d1f"}}>May be out of date: {staleStory(st.satisfies)} changed after this story was written</div>}
                       {st.indirect.map(i => (
                         <div key={i.via} style={{marginTop:3,fontSize:12,color:"var(--lc-text-3)"}}>Indirect: via {i.via} → {i.tests.join(", ")}</div>
                       ))}
@@ -710,8 +726,9 @@ function WorkstreamSwitcher({current, onSwitch}: {current: Workstream; onSwitch:
   );
 }
 
-function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, onBack, onSwitchWs, onArtifactSaved, onStatusChange, onDecisionLog, onOpenContext, onOpenArtifact, onOpenRTM, isPro}: {
+function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, onBack, onSwitchWs, onArtifactSaved, onStatusChange, onDecisionLog, onOpenContext, onOpenArtifact, onOpenRTM, isPro, impacts, onOpenVersion, onRevise, onImpactsReviewed}: {
   isPro: boolean;   // display only — the server enforces every Pro gate
+  impacts: ImpactSummary; onOpenVersion: (id: string) => void; onRevise: (approvedId: string) => Promise<string | null>; onImpactsReviewed: (rs: ImpactReview[]) => void;
   ws: Workstream; project: Project; notes: ProjectNote[]; artifacts: Artifact[]; findings: Finding[]; decisions: Decision[];
   onBack: ()=>void; onSwitchWs:(ws:Workstream)=>void; onArtifactSaved:(a:Artifact)=>void; onStatusChange:(id:string,status:string)=>void; onDecisionLog:(prefill?:string)=>void;
   onOpenContext: ()=>void; onOpenArtifact:(a:Artifact)=>void; onOpenRTM: ()=>void;
@@ -773,6 +790,15 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
   const savedVersions = artifacts
     .filter(a => a.type === ws.artifactType && a.status !== "superseded" && a.status !== "archived")
     .sort((x, y) => y.version - x.version);
+  // RT-02: what a new reply actually changed. Baseline = the Approved version when there is one
+  // (a fresh revision's draft is a copy of it), otherwise the latest saved draft.
+  const changesSince = (next: string) => {
+    const prev = savedVersions.find(v => v.status === "approved") ?? savedVersions[0];
+    return prev ? {changes: describeChanges(prev.content, next), changesFrom: `${prev.status === "approved" ? "Approved" : "saved draft"} v${prev.version}`} : {};
+  };
+  // QA-19/20: this area's current work was built on a source version that has since been replaced.
+  const impact = areaImpact(impacts, ws.artifactType);
+  const [showImpact, setShowImpact] = useState(false);
 
   const startCopy = START_COPY[ws.id];
   const isBlankStart = messages.length === 0 && savedVersions.length === 0;
@@ -892,7 +918,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated, ...(data.note ? {note:String(data.note)} : {})}];
+      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated, ...(data.note ? {note:String(data.note)} : {}), ...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id, reply)) {
@@ -919,30 +945,42 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
     if (loading) return;
     const target = messages[idx];
     if (!target || target.role !== "assistant" || !target.truncated) return;
-    setLoading(true);
+    setLoading(true); setRequestNotice(null);
+    // The model cannot be prefilled with its own partial answer, so the request quotes
+    // exactly where the document stopped and asks only for what follows. The reply is
+    // joined with mergeContinuation (overlap trimmed, a restart never appended).
+    const tail = target.content.slice(-1500);
     const apiMessages: Message[] = [
       ...messages.slice(0, idx + 1),
-      {role:"user", content: CONTINUATION_INSTRUCTION},
+      {role:"user", content: `${CONTINUATION_INSTRUCTION}\n\nYour previous message was cut off at the output limit. It currently ends with exactly this text:\n"""\n${tail}\n"""\nWrite only what comes immediately after that point, mid-sentence or mid-table if needed. Do not repeat any of it, do not restart the document and do not write its title again. Finish the document, then the line ${DELIVERABLE_END}.`},
     ];
+    const failed = (text: string) => setRequestNotice({kind:"error", text});
     try {
       const body: Record<string,unknown> = {messages: apiMessages};
       if (ws.id === "business-case") body.docType = "brd";
       const res = await fetch(ws.endpoint, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-      const data = await res.json();
-      const continuation = data.response ?? "";
+      const data = await res.json().catch(() => null);
+      if (!res.ok || typeof data?.response !== "string" || !data.response.trim()) {
+        failed(`Couldn't continue the document${res.ok ? "" : ` (${requestFailureText(res.status).replace(/[.,].*$/, "")})`}. Nothing was lost — press Continue generation to try again.`);
+        return;
+      }
+      const { merged: mergedContent, restarted } = mergeContinuation(target.content, data.response);
+      if (restarted) {
+        failed("The continuation started the document again instead of continuing it, so it was not added. Press Continue generation to try again, or select fewer requirements.");
+        return;
+      }
       const stillTruncated = !!data.truncated;
-      const mergedContent = target.content + continuation;
-      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated, ...(data.note ? {note:String(data.note)} : m.note ? {note:m.note} : {})} : m);
+      const done = !stillTruncated && isAnalysisDone(ws.id, mergedContent);
+      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated, ...(data.note ? {note:String(data.note)} : m.note ? {note:m.note} : {}), ...(done ? changesSince(mergedContent) : {})} : m);
       setMessages(updated);
       let savedArtifactId: string | undefined;
-      if (!stillTruncated && isAnalysisDone(ws.id, mergedContent)) {
+      if (done) {
         setHasAnalysis(true);
         savedArtifactId = await saveWork(mergedContent);
       }
       await persistConversation(updated, savedArtifactId);
     } catch {
-      // Leave the message as still truncated — the Continue generation button
-      // stays available so the BA can simply try again.
+      failed("Couldn't continue the document: the connection was lost. Nothing was lost — press Continue generation to try again.");
     } finally {
       setLoading(false);
     }
@@ -1056,7 +1094,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {})}];
+      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
@@ -1099,7 +1137,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {})}];
+      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
@@ -1316,6 +1354,20 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
         <div style={{padding:"26px 0 18px",...(centredStart?{maxWidth:1000,margin:"0 auto",padding:"34px 0 20px"}:{})}}>
           <h1 style={{fontFamily:"var(--font-display)",fontSize:26,fontWeight:800,color:"var(--lc-text-1)",letterSpacing:"-0.02em",lineHeight:1.2,margin:0}}>{ws.label}</h1>
           <p style={{fontSize:14,color:"var(--lc-text-3)",lineHeight:1.5,margin:"4px 0 0"}}>{ws.question}</p>
+          {impact && (
+            <div role="status" className="ws-impact-notice" style={{marginTop:12,padding:"10px 14px",borderRadius:10,background:"var(--lc-amber-bg)",border:"1px solid rgba(181,116,31,.3)",fontSize:13,color:"var(--lc-text-1)",lineHeight:1.55,display:"flex",gap:12,alignItems:"flex-start",justifyContent:"space-between",flexWrap:"wrap"}}>
+              <div style={{minWidth:0,flex:"1 1 420px"}}>
+                <strong>Possible impact.</strong> {affectedLabel(impact.item)} was built on a version that has since been replaced: {impact.lines.join("; ")}. Nothing has been changed; review it and decide whether it needs revising.
+              </div>
+              <button onClick={()=>setShowImpact(true)} style={{padding:"6px 12px",borderRadius:7,background:"var(--lc-surface)",border:"1px solid var(--lc-border)",fontSize:12.5,fontWeight:600,color:"var(--lc-text-2)",cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>Review impact</button>
+            </div>
+          )}
+          {impact && showImpact && (
+            <ImpactPanel projectId={project.id} impacts={{...impacts, items:[impact.item], unavailable:[], noApprovedUpstream:[]}} onClose={()=>setShowImpact(false)}
+              onOpenVersion={id=>{setShowImpact(false); onOpenVersion(id);}}
+              onRevise={async id=>{ const err = await onRevise(id); if (!err) setShowImpact(false); return err; }}
+              onReviewed={rs=>{ onImpactsReviewed(rs); setShowImpact(false); }}/>
+          )}
           <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"6px 18px",marginTop:12,fontSize:12,color:"var(--lc-text-4)"}}>
             {savedVersions.map(a => {
               const prov = provenanceInfo(a);
@@ -1458,6 +1510,12 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
                   <div style={{maxWidth:"78%",padding:"9px 13px",background:"var(--lc-faint)",border:"1px solid var(--lc-border)",borderRadius:"3px 14px 14px 14px",fontSize:13,color:"var(--lc-text-2)",lineHeight:1.6}}>
                     {renderMd(msg.note)}
                   </div>
+                </div>
+              )}
+              {msg.changes && msg.changes.length > 0 && (
+                <div className="ws-verified-changes" style={{marginTop:8,maxWidth:"78%",padding:"9px 13px",border:"1px solid var(--lc-border)",borderRadius:10,background:"var(--lc-surface)",fontSize:12.5,color:"var(--lc-text-2)",lineHeight:1.6}}>
+                  <div style={{fontWeight:700,color:"var(--lc-text-1)",marginBottom:2}}>Checked against {msg.changesFrom}</div>
+                  {msg.changes.map(c => <div key={c}>{c}</div>)}
                 </div>
               )}
             </div>
@@ -1747,7 +1805,7 @@ export default function ProjectWorkspaceClient({user,profile,project,initialArti
               onNoteAdded={(n)=>setNotes(prev=>[...prev,n])}
             />
           ) : showRTM ? (
-            <RTMPanel artifacts={artifacts} exportContext={{projectName:project.name, organization:project.organizations?.name ?? null}} projectId={project.id} onClose={()=>setShowRTM(false)} onGoToRequirements={()=>{setShowRTM(false);setActiveWs(WORKSTREAMS.find(w=>w.id==="requirements")??null);}}/>
+            <RTMPanel artifacts={artifacts} impacts={impacts} exportContext={{projectName:project.name, organization:project.organizations?.name ?? null}} projectId={project.id} onClose={()=>setShowRTM(false)} onGoToRequirements={()=>{setShowRTM(false);setActiveWs(WORKSTREAMS.find(w=>w.id==="requirements")??null);}}/>
           ) : viewingArtifact ? (
             <ArtifactViewer artifact={viewingArtifact} projectId={project.id} exportContext={{projectName:project.name, organization:project.organizations?.name ?? null}} onStatusChange={handleStatusChange} onClose={()=>setViewingArtifact(null)}
               onRevised={(a)=>{handleArtifactSaved(a);setViewingArtifact(a);}} canExportTestingXlsx={isPro}/>
@@ -1766,6 +1824,7 @@ export default function ProjectWorkspaceClient({user,profile,project,initialArti
               onOpenArtifact={(a)=>setViewingArtifact(a)}
               onOpenRTM={()=>setShowRTM(true)}
               isPro={isPro}
+              impacts={impacts} onOpenVersion={openVersion} onRevise={reviseFromImpact} onImpactsReviewed={(rs)=>setImpactReviews(prev=>[...prev,...rs])}
             />
           ) : (
             <WorkstreamsHub project={project} artifacts={artifacts} onSelectWs={(ws)=>goToWorkstream(ws.id)} onOpenContext={()=>setShowContext(true)}/>

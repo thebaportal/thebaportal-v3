@@ -51,6 +51,8 @@ export function exportFilename(m: ExportMeta, ext: string): string {
 }
 
 // ── Markdown → blocks (mirrors the DOCX route's rules) ───────────────────────
+import { splitTitle } from "./documentTitle.ts";
+
 export function parseBlocks(content: string): Block[] {
   const lines = content.split("\n");
   const out: Block[] = [];
@@ -114,8 +116,8 @@ const inlineHtml = (s: string) => inlineRuns(s).map(r => r.bold ? `<strong>${esc
 const FONT = "font-family:Calibri,'Segoe UI',Arial,sans-serif;";
 const INK = "color:#1d1a14;";
 
-export function metaHtml(m: ExportMeta): string {
-  return `<h1 style="${FONT}${INK}font-size:22pt;font-weight:700;margin:0 0 8pt;">${esc(m.artifactLabel)}</h1>`
+export function metaHtml(m: ExportMeta, title: string = m.artifactLabel): string {
+  return `<h1 style="${FONT}${INK}font-size:22pt;font-weight:700;margin:0 0 8pt;">${esc(title)}</h1>`
     + `<table style="${FONT}border-collapse:collapse;font-size:10pt;margin:0 0 18pt;">`
     + metaRows(m).map(([k, v]) => `<tr><td style="padding:2pt 14pt 2pt 0;color:#5b5546;font-weight:700;vertical-align:top;">${esc(k)}</td><td style="padding:2pt 0;${INK}">${esc(v)}</td></tr>`).join("")
     + `</table><hr style="border:none;border-top:1.5pt solid #34407d;margin:0 0 14pt;">`;
@@ -148,8 +150,9 @@ export function bodyHtml(content: string): string {
 
 // ── Plain text fallback ──────────────────────────────────────────────────────
 export function toPlainText(content: string, m: ExportMeta): string {
-  const out: string[] = [m.artifactLabel, ...metaRows(m).map(([k, v]) => `${k}: ${v}`), ""];
-  for (const b of parseBlocks(content)) {
+  const t = splitTitle(content, m.artifactLabel);
+  const out: string[] = [t.title, ...metaRows(m).map(([k, v]) => `${k}: ${v}`), ""];
+  for (const b of parseBlocks(t.body)) {
     switch (b.t) {
       case "h1": case "h2": case "h3": case "strong": out.push("", plain(b.text)); break;
       case "hr": out.push("", "—".repeat(20), ""); break;
@@ -166,7 +169,8 @@ export function toPlainText(content: string, m: ExportMeta): string {
 // The whole artifact as HTML (formatting kept) with a plain-text fallback for
 // targets that only accept text. Returns whether anything was copied.
 export async function copyArtifact(content: string, m: ExportMeta): Promise<boolean> {
-  const html = `<div>${metaHtml(m)}${bodyHtml(content)}</div>`;
+  const t = splitTitle(content, m.artifactLabel);
+  const html = `<div>${metaHtml(m, t.title)}${bodyHtml(t.body)}</div>`;
   const text = toPlainText(content, m);
   try {
     if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -198,11 +202,12 @@ export async function copyArtifact(content: string, m: ExportMeta): Promise<bool
 // Prints a standalone document (metadata + content) from a hidden iframe, so
 // no application chrome can appear; "Save as PDF" in the dialog also works.
 export function printArtifact(content: string, m: ExportMeta): void {
+  const t = splitTitle(content, m.artifactLabel);
   const docHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(exportFilename(m, "pdf").replace(/\.pdf$/, ""))}</title>
 <style>@page{size:A4;margin:18mm 18mm 20mm;} body{margin:0;${FONT}${INK}-webkit-print-color-adjust:exact;print-color-adjust:exact;}
 table{page-break-inside:auto;} tr{page-break-inside:avoid;} h1,h2,h3{page-break-after:avoid;}
 .foot{margin-top:24pt;padding-top:6pt;border-top:1pt solid #d6ccaf;font-size:8.5pt;color:#7a7360;}</style></head>
-<body>${metaHtml(m)}${bodyHtml(content)}<div class="foot">The BA Portal • ${esc(m.projectName)} • ${esc(m.artifactLabel)}</div></body></html>`;
+<body>${metaHtml(m, t.title)}${bodyHtml(t.body)}<div class="foot">The BA Portal • ${esc(m.projectName)} • ${esc(m.artifactLabel)}</div></body></html>`;
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
@@ -270,7 +275,8 @@ export async function buildPdf(content: string, m: ExportMeta): Promise<Blob> {
   };
 
   // Title + project metadata (first page)
-  para([{ text: m.artifactLabel, bold: true }], 22, { after: 6 });
+  const t = splitTitle(content, m.artifactLabel);
+  para([{ text: t.title, bold: true }], 22, { after: 6 });
   for (const [k, v] of metaRows(m)) {
     ensure(15);
     font({ bold: true }, 9.5); pdf.setTextColor(91, 85, 70); pdf.text(k, ML, y + 9.5);
@@ -279,7 +285,7 @@ export async function buildPdf(content: string, m: ExportMeta): Promise<Blob> {
   }
   y += 8; pdf.setDrawColor(52, 64, 125); pdf.setLineWidth(1.5); pdf.line(ML, y, W - MR, y); y += 18;
 
-  for (const b of parseBlocks(content)) {
+  for (const b of parseBlocks(t.body)) {
     switch (b.t) {
       case "h1": ensure(40); para([{ text: b.text, bold: true }], 16, { before: 14, after: 4 }); break;
       case "h2":

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, documentAiLimits } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
@@ -7,6 +7,9 @@ import { getEntitlements } from "@/lib/entitlements";
 import { upgradeRequired } from "@/lib/upgradeRequired";
 import { EVIDENCE_RULES } from "@/lib/projects/grounding";
 import { DELIVERABLE_RULE, splitDeliverable } from "@/lib/deliverable";
+
+// A whole document can take several minutes; the AI call itself ends at 240 s (documentAiLimits).
+export const maxDuration = 300;
 
 const SYSTEM_PROMPT = `You are a senior Business Analyst with strong QA instincts. You write test scenarios and test cases directly from approved Requirements and User Stories, grounded only in what those documents actually say.
 
@@ -69,7 +72,7 @@ Every response must contain the complete, current document, not only what is new
 
 FORMAT — use exactly these section headers, in this order, omitting Test Scenarios where it does not apply:
 
-# Test Cases
+# Testing
 **Project:** [derived from context or user input]
 **Date:** [Current month and year]
 
@@ -144,7 +147,7 @@ export async function POST(request: Request) {
       max_tokens: 8000,
       system: (SYSTEM_PROMPT + EVIDENCE_RULES + DELIVERABLE_RULE).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
       messages: anthropicMessages,
-    });
+    }, documentAiLimits());
 
     const text = response.content[0].type === "text"
       ? response.content[0].text

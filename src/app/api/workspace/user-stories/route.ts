@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { createMessage } from "@/lib/anthropic";
+import { createMessage, documentAiLimits } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { EVIDENCE_RULES } from "@/lib/projects/grounding";
 import { DELIVERABLE_RULE, splitDeliverable } from "@/lib/deliverable";
+
+// A whole document can take several minutes; the AI call itself ends at 240 s (documentAiLimits).
+export const maxDuration = 300;
 
 const SYSTEM_PROMPT = `You are a Senior Business Analyst and certified Agile practitioner with 20+ years of experience. You write precise, testable, developer-ready user stories that teams can actually implement without coming back with questions.
 
@@ -142,7 +145,7 @@ export async function POST(request: Request) {
       max_tokens: maxTokens,
       system: (SYSTEM_PROMPT + EVIDENCE_RULES + DELIVERABLE_RULE).replace(/\[Current month and year\]/g, ["January","February","March","April","May","June","July","August","September","October","November","December"][new Date().getMonth()] + " " + new Date().getFullYear()),
       messages: anthropicMessages,
-    });
+    }, documentAiLimits());
 
     const text = response.content[0].type === "text"
       ? response.content[0].text

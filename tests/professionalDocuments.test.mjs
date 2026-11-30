@@ -48,7 +48,7 @@ test("the exporters and the document view no longer style narration as part of a
     assert.doesNotMatch(src(f), /includes\("analysis complete"\)/, f);
   }
   const c = src("src/app/projects/[id]/ProjectWorkspaceClient.tsx");
-  assert.match(c, /note\?: string; \}/, "a message can carry a chat note");
+  assert.match(c, /note\?: string;/, "a message can carry a chat note");
   assert.match(c, /className="ws-chat-note"/);
 });
 

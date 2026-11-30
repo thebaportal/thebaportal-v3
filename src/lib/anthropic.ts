@@ -83,6 +83,15 @@ export const AI_CALL_DEADLINE_MS = 240_000;
  * so it always ends as a handled error well before the 300 s platform limit.
  * Overridable per environment for tests (tiny values) — never above these caps.
  */
+export function documentAiLimits(): Required<CreateMessageOptions> {
+  // Work-area documents (retest RT-01): a full deliverable can take well over 120 s to
+  // write, so one attempt may use the whole 240 s budget; the call still ends as a handled
+  // error before the route's 300 s platform limit instead of the function being killed.
+  const cap = (v: string | undefined, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : max; };
+  const deadlineMs = cap(process.env.AI_REQUEST_DEADLINE_MS, AI_CALL_DEADLINE_MS);
+  return { timeoutMs: deadlineMs, maxRetries: 1, deadlineMs };
+}
+
 export function interactiveAiLimits(): Required<CreateMessageOptions> {
   const cap = (v: string | undefined, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : max; };
   return {

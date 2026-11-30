@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { formatLongDay, safeTimeZone } from "@/lib/dates";
+import { splitTitle } from "@/lib/documentTitle";
 import { createClient } from "@/lib/supabase/server";
 import { isRateLimited } from "@/lib/rateLimit";
 import { buildRequirementsWorkbook, buildUserStoriesWorkbook, buildTestingWorkbook } from "@/lib/xlsxExport";
@@ -277,9 +278,11 @@ export async function POST(request: Request) {
 
       // Title block — with metadata: artifact title + project metadata table;
       // without: the original content-derived title block.
+      // One title: the document's own "# Title" (else the artifact label); the body does not repeat it.
+      const titled = exportMeta ? splitTitle(content, exportMeta.artifactLabel) : null;
       if (exportMeta) {
         children.push(new Paragraph({
-          children: [new TextRun({ text: exportMeta.artifactLabel, bold: true, size: 44, color: "1D1A14" })],
+          children: [new TextRun({ text: titled!.title, bold: true, size: 44, color: "1D1A14" })],
           spacing: { before: 120, after: 160 },
         }));
         children.push(new Table({
@@ -319,7 +322,7 @@ export async function POST(request: Request) {
         })
       );
 
-      const lines = content.split("\n");
+      const lines = (titled ? titled.body : content).split("\n");
       let i = 0;
       let numberedListInstance = 0;
 

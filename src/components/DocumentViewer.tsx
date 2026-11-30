@@ -2,6 +2,7 @@
 
 import { useRef, useEffect, useState } from "react";
 import { fmtLongDate, type ExportMeta } from "@/lib/exportDoc";
+import { splitTitle } from "@/lib/documentTitle";
 
 interface Props {
   content: string;
@@ -57,7 +58,9 @@ function InlineText({ text }: { text: string }) {
 }
 
 // ── Main document renderer ────────────────────────────────────────────────────
-export default function DocumentViewer({ content, title, accentColor = "#34407d", onBack, onDownload, downloadFormats = ["docx", "txt"], onCopy, actions, meta }: Props) {
+export default function DocumentViewer({ content: rawContent, title: label, accentColor = "#34407d", onBack, onDownload, downloadFormats = ["docx", "txt"], onCopy, actions, meta }: Props) {
+  // One title: the document's own "# Title" (else the label), not repeated in the body.
+  const { title, body: content } = splitTitle(rawContent, label);
   const sections = extractSections(content);
   const [activeSection, setActiveSection] = useState<string>("");
   const canvasRef = useRef<HTMLDivElement>(null);
