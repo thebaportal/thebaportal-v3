@@ -37,25 +37,61 @@ export function splitDeliverable(reply: string): DeliverableParts {
   if (s >= 0 && e > s) {
     return { document: reply.slice(s + DELIVERABLE_START.length, e).trim(), note: clean(reply.slice(0, s) + "\n\n" + reply.slice(e + DELIVERABLE_END.length)), marked: true };
   }
-  if (s >= 0) return { document: reply.slice(s + DELIVERABLE_START.length).trim(), note: clean(reply.slice(0, s)), marked: true };   // cut off before the end marker
-  return { document: reply.slice(0, e).trimEnd(), note: clean(reply.slice(e + DELIVERABLE_END.length)), marked: true };                // a continuation
+  // cut off before the end marker: keep its trailing line break, so the continuation does not glue lines (EXP-1)
+  if (s >= 0) return { document: reply.slice(s + DELIVERABLE_START.length).replace(/^\s+/, ""), note: clean(reply.slice(0, s)), marked: true };
+  return { document: reply.slice(0, e).trimEnd(), note: clean(reply.slice(e + DELIVERABLE_END.length)), marked: true };   // a continuation
 }
+
+// A line that DEFINES an item ("**TC-016: …", "TS-001: …", "| US-002 | …"), not one that merely mentions an id.
+const ITEM_DEF = /^[ \t]*[|\-*•]?[ \t]*(?:\*\*)?[ \t]*((?:TC|TS|US|CAP|BR|FR|NFR)-\d+)(?![-\d])/;
+const defId = (line: string) => line.match(ITEM_DEF)?.[1];
+const definedIds = (t: string) => t.split("\n").map(defId).filter((x): x is string => !!x);
+const firstLine = (t: string) => t.split("\n").find(l => l.trim())?.trim() ?? "";
 
 /**
  * Joins a continuation onto a document cut off at the output limit (retest RT-01).
- * The model cannot be prefilled, so it may repeat the last few words (trimmed here)
- * or restart the whole document (detected; never appended, so the document is not
- * duplicated).
+ * The model cannot be prefilled, so it may repeat what it last wrote, rewrite the item
+ * it was cut off in, repeat the current section heading, or restart the document.
+ * A restart is never appended (the document would be duplicated): a title line (# …),
+ * an earlier section heading, or an item that is already defined marks it (EXP-3).
  */
 export function mergeContinuation(soFar: string, continuation: string): { merged: string; restarted: boolean } {
+  const restart = { merged: soFar, restarted: true };
   const cont = continuation.replace(/^\s*<<<DELIVERABLE>>>\s*/, "");
-  const firstLine = (t: string) => t.split("\n").find(l => l.trim())?.trim() ?? "";
-  const head = firstLine(soFar);
-  if (cont.trim() && /^#{1,2}\s/.test(head) && firstLine(cont) === head) return { merged: soFar, restarted: true };
+  if (/^#\s/.test(firstLine(cont))) return restart;                           // opens with a title: a restart, even if it repeats everything
+
+  // 1. the model repeated the end of what it wrote: trim the overlap
   let k = Math.min(2000, soFar.length, cont.length);
   for (; k >= 12; k--) if (soFar.endsWith(cont.slice(0, k))) break;
-  const rest = k >= 12 ? cont.slice(k) : cont;
-  // a heading, table row or list item glued to the end of a line needs a line break first
-  const needsBreak = !soFar.endsWith("\n") && /^[ \t]*(#{1,6}\s|\||[-*]\s|\d+[.)]\s)/.test(rest);
-  return { merged: soFar + (needsBreak ? "\n" : "") + rest, restarted: false };
+  let rest = k >= 12 ? cont.slice(k) : cont;
+  let base = soFar;
+
+  // 2. headings at the start of the continuation
+  const headings = soFar.split("\n").filter(l => /^#{1,6}\s/.test(l)).map(l => l.trim());
+  let first = firstLine(rest);
+  if (/^#\s/.test(first)) return restart;                                     // a title is always a restart
+  if (/^#{2,6}\s/.test(first) && headings.includes(first)) {
+    if (first !== headings[headings.length - 1]) return restart;               // an earlier section again
+    rest = rest.replace(/^\s*[^\n]*\n?/, "");                                  // the current section's heading repeated: drop it
+    first = firstLine(rest);
+  }
+
+  // 3. items defined again
+  const have = definedIds(soFar), again = definedIds(rest).filter(id => have.includes(id));
+  if (again.length) {
+    const last = have[have.length - 1];
+    // the item that was cut off, rewritten in full as the continuation's first item: replace the cut-off copy
+    if (again.length === 1 && again[0] === last && defId(first) === last) {
+      const lines = soFar.split("\n"); let i = lines.length - 1;
+      while (i >= 0 && defId(lines[i]) !== last) i--;
+      base = lines.slice(0, i).join("\n") + "\n";
+      rest = rest.replace(/^\s+/, "");
+    } else return restart;
+  }
+
+  // 4. a heading, list, table row, rule or item glued to the end of a line needs a line break (EXP-1)
+  const lastLine = (base.split("\n").pop() ?? "").trim();
+  const startsBlock = /^[ \t]*(#{1,6}\s|\||[-*]\s|\d+[.)]\s|-{3,}[ \t]*(\n|$))/.test(rest) || (!!defId(rest.split("\n")[0]) && !/^\s/.test(rest));
+  const needsBreak = rest.length > 0 && !base.endsWith("\n") && !rest.startsWith("\n") && (startsBlock || /^-{3,}$/.test(lastLine));
+  return { merged: base + (needsBreak ? "\n" : "") + rest, restarted: false };
 }

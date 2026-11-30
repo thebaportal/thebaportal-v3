@@ -118,11 +118,21 @@ export function computeImpacts(artifacts: ImpactArtifact[], reviews: ImpactRevie
     for (const v of versions) {
       const mentioned = new Set(v.content.match(/\b(?:CAP|BR|FR|NFR|US)-\d+\b/g) ?? []);
       for (const sid of new Set(v.source_artifact_ids ?? [])) {
-        const used = byId.get(sid);
+        let used = byId.get(sid);
         if (!used || used.status !== "superseded") continue;
         const current = lineages.get(lineageKey(used))?.approved;
         if (!current || current.id === used.id) continue;
-        if (reviewed.has(`${v.id}|${used.id}|${current.id}`)) continue;
+        // A reviewed change moves this work's baseline to the version it was reviewed against,
+        // so a later approval raises only what changed since then (IMP-D4), never the
+        // already-reviewed items again. Follows the chain v1→v2 (reviewed) → v2→v3 (reviewed) …
+        for (let hop = 0; hop < 50; hop++) {
+          const next = reviews.filter(r => r.artifact_id === v.id && r.superseded_source_id === used!.id)
+            .map(r => byId.get(r.new_source_id)).filter((x): x is ImpactArtifact => !!x && lineageKey(x) === lineageKey(used!))
+            .sort((x, y) => y.version - x.version)[0];
+          if (!next || next.version <= used.version) break;
+          used = next;
+        }
+        if (used.id === current.id || reviewed.has(`${v.id}|${used.id}|${current.id}`)) continue;
         const requirementItems = used.type === "requirements" ? compareRequirementItems(used.content, current.content) : null;
         changes.push({
           affected: { ...ref(v), status: v.status === "approved" ? "approved" : "draft" },

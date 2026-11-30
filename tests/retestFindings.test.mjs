@@ -80,7 +80,7 @@ test("QA-19/20: the work areas and the RTM show it; nothing is revised automatic
 test("RT-02: the verified change list reports what actually changed (the retest's FR-011 revision)", () => {
   const v1 = "# Requirements\n\n## Functional Requirements\nFR-011: Report totals monthly.\n\n## Open Questions\n1. Which fields are mandatory?\n2. Working hours?";
   const v2 = "# Requirements\n\n## Functional Requirements\nFR-011: Report totals per team per week.\n\n## Open Questions\n1. Which fields are mandatory?\n2. Working hours?\n3. **What does \"per team\" mean in FR-011?** Unclear.";
-  assert.deepEqual(describeChanges(v1, v2), ["Requirements changed: FR-011", "Open Questions: 1 item added or reworded (#3)"]);
+  assert.deepEqual(describeChanges(v1, v2), ["Requirements changed: FR-011", "Open Questions: 1 item added (#3)"]);
   assert.deepEqual(describeChanges(v1, v1), ["No differences found"]);
   assert.deepEqual(describeChanges("**TC-001: A**\nCovers: FR-1", "**TC-001: A**\nCovers: FR-1\n**TC-002: B**"), ["Added: TC-002"]);
   assert.match(DELIVERABLE_RULE, /Never say that other parts are unchanged/);

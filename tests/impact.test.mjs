@@ -123,7 +123,9 @@ test("a later newly Approved source version raises a fresh impact despite the ea
     a("us2", "user_stories", "approved", 2, "", { source_artifact_ids: ["req2"] })];
   const r = computeImpacts(arts, [{ artifact_id: "us2", superseded_source_id: "req2", new_source_id: "req3" }]);
   assert.equal(r.items.length, 1);
-  assert.deepEqual(sourceTransitions(r.items[0]), ["Requirements v2 → v4"]);
+  // Since the IMP-D4 correction (29 Nov 2026) the reviewed v2 → v3 step is not raised again:
+  // the fresh impact covers only what changed after the reviewed version.
+  assert.deepEqual(sourceTransitions(r.items[0]), ["Requirements v3 → v4"]);
 });
 
 test("Decision Lab: each decision is its own lineage and its own item", () => {

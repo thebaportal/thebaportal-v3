@@ -41,7 +41,7 @@ interface Decision {
   id: string; decision_text: string; made_by?: string;
   decision_date?: string; status: string; impact_notes?: string; created_at: string;
 }
-interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; note?: string; changes?: string[]; changesFrom?: string; }
+interface Message { role: "user" | "assistant"; content: string; truncated?: boolean; note?: string; changes?: string[]; changesFrom?: string; scope?: string[]; }
 // A Project Context note ("Add context") — BA-supplied source material.
 export interface ProjectNote { id: string; source_label: string | null; source_text: string; created_at: string; }
 
@@ -842,6 +842,13 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
         if (res.ok && data.conversations?.[0]?.messages?.length) {
           const msgs: Message[] = data.conversations[0].messages;
           setMessages(msgs);
+          // EXP-4: the scope of the latest Testing reply (also when it was cut off and not saved yet)
+          const lastScope = [...msgs].reverse().find(m => m.role === "assistant" && Array.isArray(m.scope))?.scope;
+          if (ws.id === "testing" && lastScope && !scopeTouched.current) {
+            const offered = new Set(testingScopeCandidates(artifacts));
+            scopeTouched.current = true;
+            setScopeIds(lastScope.filter(id => offered.has(id)));
+          }
           const hasA = msgs.some(m => m.role === "assistant" && isAnalysisDone(ws.id, m.content) && !m.truncated);
           setHasAnalysis(hasA);
           if (hasA) {
@@ -918,7 +925,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated, ...(data.note ? {note:String(data.note)} : {}), ...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
+      const updated = [...displayMessages, {role:"assistant" as const, content:reply, truncated:isTruncated, ...(data.note ? {note:String(data.note)} : {}), ...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {}), ...(ws.id === "testing" ? {scope: scopeIds} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id, reply)) {
@@ -961,7 +968,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       const res = await fetch(ws.endpoint, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       const data = await res.json().catch(() => null);
       if (!res.ok || typeof data?.response !== "string" || !data.response.trim()) {
-        failed(`Couldn't continue the document${res.ok ? "" : ` (${requestFailureText(res.status).replace(/[.,].*$/, "")})`}. Nothing was lost — press Continue generation to try again.`);
+        failed(`Couldn't continue the document${res.ok ? "" : ` (error ${res.status})`}. Nothing was lost — press Continue generation to try again.`);
         return;
       }
       const { merged: mergedContent, restarted } = mergeContinuation(target.content, data.response);
@@ -971,7 +978,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       }
       const stillTruncated = !!data.truncated;
       const done = !stillTruncated && isAnalysisDone(ws.id, mergedContent);
-      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated, ...(data.note ? {note:String(data.note)} : m.note ? {note:m.note} : {}), ...(done ? changesSince(mergedContent) : {})} : m);
+      const updated = messages.map((m,i) => i===idx ? {role:"assistant" as const, content:mergedContent, truncated:stillTruncated, ...(data.note ? {note:String(data.note)} : m.note ? {note:m.note} : {}), ...(done ? changesSince(mergedContent) : {}), ...(m.scope ? {scope: m.scope} : {})} : m);
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (done) {
@@ -1094,7 +1101,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
+      const updated = [...displayMessages,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {}), ...(ws.id === "testing" ? {scope: scopeIds} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
@@ -1137,7 +1144,7 @@ function WorkstreamSession({ws, project, notes, artifacts, findings, decisions, 
       if (!res.ok || typeof data?.response !== "string") { fail(res.ok ? 0 : res.status); return; }
       const reply: string = data.response;
       const isTruncated = !!data.truncated;
-      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {})}];
+      const updated = [...truncated,{role:"assistant" as const,content:reply,truncated:isTruncated,...(data.note ? {note:String(data.note)} : {}),...(!isTruncated && isAnalysisDone(ws.id, reply) ? changesSince(reply) : {}), ...(ws.id === "testing" ? {scope: scopeIds} : {})}];
       setMessages(updated);
       let savedArtifactId: string | undefined;
       if (!isTruncated && isAnalysisDone(ws.id,reply)) { setHasAnalysis(true); savedArtifactId = await saveWork(reply, {sourceIds:ctx.sourceIds, findingIds:ctx.findingIds, sessionIds:ctx.sessionIds}); }
