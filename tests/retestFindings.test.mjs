@@ -100,4 +100,5 @@ test("one title per document: the leading H1 becomes the title and is not repeat
   for (const re of [/metaHtml\(m, t\.title\)\}\$\{bodyHtml\(t\.body\)\}/, /para\(\[\{ text: t\.title, bold: true \}\], 22/, /for \(const b of parseBlocks\(t\.body\)\)/]) assert.match(x, re);
   assert.match(src("src/app/api/workspace/export/route.ts"), /const lines = \(titled \? titled\.body : content\)\.split\("\\n"\);/);
   assert.match(src("src/app/api/workspace/testing/route.ts"), /omitting Test Scenarios where it does not apply:\n\n# Testing\n/);
+  assert.match(src("src/app/projects/[id]/ProjectWorkspaceClient.tsx"), /test_case:"Testing",/, "one label for Testing in titles, export metadata and filenames");
 });

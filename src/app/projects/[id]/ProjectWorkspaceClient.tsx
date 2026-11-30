@@ -152,7 +152,7 @@ const METHODOLOGY_LABEL: Record<string, string> = { agile:"Agile", waterfall:"Wa
 const ARTIFACT_TYPE_LABEL: Record<string, string> = {
   problem_analysis:"Problem Analysis", stakeholder_analysis:"Stakeholder Analysis",
   requirements:"Requirements", process_map:"Process Analysis",
-  user_stories:"User Stories", brd:"Business Case", test_case:"Test Cases",
+  user_stories:"User Stories", brd:"Business Case", test_case:"Testing",   // the work area's name: one label for the title, metadata and filenames
 };
 // Status colours — deliberately independent of the brand accent (var(--teal),
 // now indigo). Never reuse var(--teal) for a status; each gets its own token.
